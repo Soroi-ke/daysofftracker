@@ -6,6 +6,7 @@ A shared leave calendar for **Reservations** and **Sales & Marketing** (and any 
 - Pick a leave type, then click/drag over days, or use **+ Add leave** for a date range.
 - Leave types are colour-coded and carry a letter (S, A, O, T, E).
 - **Sundays and Kenyan public holidays never count** and can't be marked. Saturdays are shown but, by default, not counted (Admin → Settings: 0 / half / full day).
+- **Half days:** choose *Half day · morning* or *afternoon* under **Length** (or in Add leave). A half day shows as a half-filled cell and counts as 0.5. One entry per day, so a morning and an afternoon of different types on the same day isn't supported.
 - Summary tab counts leave days per person; Export CSV per department.
 
 ## Roles

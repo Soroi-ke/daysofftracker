@@ -169,6 +169,8 @@ table.grid{border-collapse:separate;border-spacing:0;user-select:none;-webkit-us
 .pwrow{display:flex;gap:8px;margin-top:4px}.pwrow input{flex:1;margin:0!important;font-family:ui-monospace,Menlo,monospace}
 .copybox{white-space:pre-wrap;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;font-family:ui-monospace,Menlo,monospace;font-size:13px;margin:12px 0}
 input:disabled,select:disabled{background:var(--line2);color:var(--muted)}
+/* half days */
+.cell.half{color:var(--ink)}
 @media (max-width:720px){.arow.u,.arow.h{grid-template-columns:1fr 1fr}}
 </style>
 </head>
@@ -207,7 +209,7 @@ let S = null;                 // server state
 let CFG = { needsSetup: false, owner: 'michela@soroi.com' };
 let token = ls.get('slp_token');
 let view = token ? 'loading' : 'login';
-let deptId = null, tab = 'cal', month = null, brush = null, adminTab = 'users', sumPeriod = 'all';
+let deptId = null, tab = 'cal', month = null, brush = null, half = '', adminTab = 'users', sumPeriod = 'all';
 let stroke = null;
 
 async function api(action, params = {}) {
@@ -269,6 +271,9 @@ function weight(date) {
   return w === 6 ? S.settings.satWeight : 1;
 }
 const satText = () => ({ 0: 'Saturdays are not counted as leave days', 0.5: 'Saturdays count as half a leave day', 1: 'Saturdays count as a full leave day' }[S.settings.satWeight]);
+const halfText = (e) => (e.h === 'am' ? ' · morning only' : e.h === 'pm' ? ' · afternoon only' : '');
+const leaveStyle = (t, h) => (h === 'am' ? `background-image:linear-gradient(90deg,${t.color} 50%,transparent 50%)` : h === 'pm' ? `background-image:linear-gradient(270deg,${t.color} 50%,transparent 50%)` : `background:${t.color}`);
+const segHtml = () => [['', 'Full day'], ['am', 'Half day · morning'], ['pm', 'Half day · afternoon']].map(([h, l]) => `<button class="brush${half === h ? ' on' : ''}" data-act="half" data-h="${h}">${l}</button>`).join('');
 function offOn(date, people) {
   return people.map((p) => ({ p, e: leaveOf(p.id, date) })).filter((x) => x.e && typeById(x.e.t));
 }
@@ -321,7 +326,7 @@ function renderDepts() {
     const off = offOn(today, ppl);
     const hol = S.holidays[today];
     const chips = hol ? `<span class="chip">🇰🇪 Public holiday · ${esc(hol.n)}</span>`
-      : off.length ? off.map((x) => `<span class="chip"><span class="dot" style="background:${esc(typeById(x.e.t).color)}"></span>${esc(x.p.name)} · ${esc(typeById(x.e.t).name)}</span>`).join('')
+      : off.length ? off.map((x) => `<span class="chip"><span class="dot" style="background:${esc(typeById(x.e.t).color)}"></span>${esc(x.p.name)} · ${esc(typeById(x.e.t).name)}${x.e.h ? ' · half day' : ''}</span>`).join('')
       : `<span class="none">${dowOf(today) === 0 ? 'Sunday' : 'Everyone is in today'}</span>`;
     return `<button class="dcard" data-act="open-dept" data-id="${esc(d.id)}">
       <h2>${esc(d.name)}</h2>
@@ -359,7 +364,7 @@ function renderDept() {
     <div class="tabs"><button class="tab${tab === 'cal' ? ' on' : ''}" data-act="tab" data-t="cal">Calendar</button><button class="tab${tab === 'sum' ? ' on' : ''}" data-act="tab" data-t="sum">Summary</button></div>
     ${tab === 'cal' ? `
       <div class="months">${mchips}</div>
-      ${canPaint ? `<div class="palette"><span class="lbl">Brush</span>${palette}</div>` : ''}
+      ${canPaint ? `<div class="palette"><span class="lbl">Brush</span>${palette}</div><div class="palette"><span class="lbl">Length</span>${segHtml()}</div>` : ''}
       <p class="hint">${hint} Sundays and public holidays can’t be marked. ${esc(satText())}.</p>
       ${holLine}
       ${gridHtml(ppl, m)}
@@ -383,16 +388,16 @@ function gridHtml(ppl, m) {
     for (let d = 1; d <= n; d++) {
       const date = ymd(m.y, m.m, d), w = dow(m.y, m.m, d), h = S.holidays[date], e = leaveOf(p.id, date), t = e && typeById(e.t);
       const nw = w === 0 || !!h;
-      const label = h ? `${h.n} (public holiday)` : t ? `${p.name} · ${t.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}${e.n ? ' — ' + e.n : ''}` : `${p.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}`;
-      rows += `<td class="cell${nw ? ' nw' : w === 6 ? ' sa' : ''}${h ? ' hol' : ''}${date === today ? ' today' : ''}${ed && !nw ? ' edit' : ''}${t ? ' has' : ''}" data-p="${esc(p.id)}" data-d="${date}" title="${esc(label)}"${t ? ` style="background:${esc(t.color)}"` : ''}>${t ? esc(t.code) : ''}</td>`;
+      const label = h ? `${h.n} (public holiday)` : t ? `${p.name} · ${t.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}${halfText(e)}${e.n ? ' — ' + e.n : ''}` : `${p.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}`;
+      rows += `<td class="cell${nw ? ' nw' : w === 6 ? ' sa' : ''}${h ? ' hol' : ''}${date === today ? ' today' : ''}${ed && !nw ? ' edit' : ''}${t ? ' has' : ''}${t && e.h ? ' half' : ''}" data-p="${esc(p.id)}" data-d="${date}" title="${esc(label)}"${t ? ` style="${leaveStyle(t, e.h)}"` : ''}>${t ? esc(t.code) : ''}</td>`;
     }
     rows += '</tr>';
   }
   if (!ppl.length) rows = `<tr><td colspan="${n + 1}" class="emptyrow">No one in this department yet.${isAdmin() ? ' Add people under Admin → Users.' : ' Ask an admin to add the team.'}</td></tr>`;
   let cov = '<tr class="cov"><th class="name">Off each day</th>';
   for (let d = 1; d <= n; d++) {
-    const date = ymd(m.y, m.m, d), c = offOn(date, ppl).length;
-    cov += `<td class="${S.settings.clash && c >= S.settings.clash ? 'clash' : ''}">${c || ''}</td>`;
+    const date = ymd(m.y, m.m, d), c = offOn(date, ppl).reduce((a, x) => a + (x.e.h ? 0.5 : 1), 0);
+    cov += `<td class="${S.settings.clash && c >= S.settings.clash ? 'clash' : ''}">${c ? fmtNum(c) : ''}</td>`;
   }
   cov += '</tr>';
   return `<div class="gridwrap"><table class="grid"><thead>${r1}</tr>${r2}</tr></thead><tbody>${rows}${ppl.length ? cov : ''}</tbody></table></div>`;
@@ -407,7 +412,7 @@ function summaryHtml(ppl, ms) {
     if (!counts[pid] || !typeById(e.t)) continue;
     if (sumPeriod !== 'all' && !date.startsWith(sumPeriod)) continue;
     if (date.slice(0, 7) < ms[0].key || date.slice(0, 7) > ms.at(-1).key) continue;
-    const w = weight(date);
+    const w = weight(date) * (e.h ? 0.5 : 1);
     counts[pid][e.t] = (counts[pid][e.t] || 0) + w;
     tot[e.t] = (tot[e.t] || 0) + w;
   }
@@ -521,6 +526,7 @@ function addLeaveModal() {
   openModal(`<h2>Add leave</h2><form id="leaveForm">
     ${ppl.length > 1 ? `<label class="f">Who<select id="lf-p">${ppl.map((p) => `<option value="${esc(p.id)}"${p.id === mine.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : `<input type="hidden" id="lf-p" value="${esc(mine.id)}"><p>For <b>${esc(mine.name)}</b></p>`}
     <label class="f">Type<select id="lf-t">${S.types.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
+    <label class="f">Length<select id="lf-h"><option value="">Full day</option><option value="am">Half day · morning only</option><option value="pm">Half day · afternoon only</option></select></label>
     <div class="row2"><label class="f">From<input type="date" id="lf-from" min="${first}" max="${last}" value="${def}" required></label><label class="f">To<input type="date" id="lf-to" min="${first}" max="${last}" value="${def}" required></label></div>
     <label class="f">Note (optional)<input id="lf-n" maxlength="140" placeholder="e.g. ITB Berlin, family trip"></label>
     <p class="note" style="margin-top:-4px">Sundays and public holidays are skipped automatically. ${esc(satText())}.</p>
@@ -529,16 +535,16 @@ function addLeaveModal() {
 }
 
 /* ---------- actions ---------- */
-function applyLocal(pid, dates, type, note) {
+function applyLocal(pid, dates, type, note, h) {
   for (const d of dates) {
-    if (type) S.leave[pid + '|' + d] = { t: type, n: note || '', by: S.me.email };
+    if (type) S.leave[pid + '|' + d] = { t: type, n: note || '', by: S.me.email, ...(h ? { h } : {}) };
     else delete S.leave[pid + '|' + d];
   }
 }
-async function setLeave(pid, dates, type, note) {
-  applyLocal(pid, dates, type, note);
+async function setLeave(pid, dates, type, note, h) {
+  applyLocal(pid, dates, type, note, h);
   let ok = true;
-  try { await api('leave.set', { userId: pid, dates, type, note }); }
+  try { await api('leave.set', { userId: pid, dates, type, note, half: h }); }
   catch (e) { ok = false; toast(e.message, true); await load(); }
   render();
   return ok;
@@ -591,9 +597,9 @@ document.addEventListener('submit', async (e) => {
     for (let d = new Date(from + 'T00:00:00'); ymdD(d) <= to; d.setDate(d.getDate() + 1)) if (markable(ymdD(d))) dates.push(ymdD(d));
     if (!dates.length) { $('#lf-err').textContent = 'Those days are all Sundays or public holidays, so there is nothing to record.'; return; }
     if (dates.length > 400) { $('#lf-err').textContent = 'Please choose a shorter range.'; return; }
-    const who = val('lf-p'), kind = val('lf-t'), note = val('lf-n');
+    const who = val('lf-p'), kind = val('lf-t'), note = val('lf-n'), h = val('lf-h');
     closeModal();
-    if (await setLeave(who, dates, kind, note)) toast(`Saved ${dates.length} day${dates.length > 1 ? 's' : ''} (Sundays and public holidays skipped)`);
+    if (await setLeave(who, dates, kind, note, h)) toast(`Saved ${dates.length} day${dates.length > 1 ? 's' : ''} (Sundays and public holidays skipped)`);
   }
 });
 
@@ -606,6 +612,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'open-dept') { deptId = el.dataset.id; view = 'dept'; tab = 'cal'; return render(); }
   if (a === 'month') { month = el.dataset.m; render(); const c = $('.mchip.on'); if (c) c.scrollIntoView({ inline: 'center', block: 'nearest' }); return; }
   if (a === 'brush') { brush = el.dataset.b; return render(); }
+  if (a === 'half') { half = el.dataset.h; return render(); }
   if (a === 'tab') { tab = el.dataset.t; return render(); }
   if (a === 'add-leave') return addLeaveModal();
   if (a === 'close') return closeModal();
@@ -657,24 +664,27 @@ document.addEventListener('change', async (e) => {
 });
 
 /* ----- painting on the grid ----- */
-function previewCell(el, mode) {
-  if (mode === 'paint') { const t = typeById(brush); el.style.background = t.color; el.textContent = t.code; el.classList.add('has'); }
-  else { el.style.background = ''; el.textContent = ''; el.classList.remove('has'); }
+function previewCell(el, mode, h) {
+  if (mode === 'paint') {
+    const t = typeById(brush);
+    el.style.cssText = leaveStyle(t, h);
+    el.textContent = t.code; el.classList.add('has'); el.classList.toggle('half', !!h);
+  } else { el.style.cssText = ''; el.textContent = ''; el.classList.remove('has', 'half'); }
 }
 document.addEventListener('pointerdown', (e) => {
   if (e.button > 0) return;
   const el = e.target.closest('.cell.edit');
   if (!el || view !== 'dept' || !brush) return;
   const e0 = leaveOf(el.dataset.p, el.dataset.d);
-  const mode = brush === 'erase' || (e0 && e0.t === brush) ? 'clear' : 'paint';
-  stroke = { mode, cells: new Map() };
+  const mode = brush === 'erase' || (e0 && e0.t === brush && (e0.h || '') === half) ? 'clear' : 'paint';
+  stroke = { mode, half, cells: new Map() };
   addToStroke(el);
 });
 function addToStroke(el) {
   const k = el.dataset.p + '|' + el.dataset.d;
   if (!stroke || stroke.cells.has(k)) return;
   stroke.cells.set(k, el);
-  previewCell(el, stroke.mode);
+  previewCell(el, stroke.mode, stroke.half);
 }
 document.addEventListener('pointerover', (e) => {
   if (!stroke || e.pointerType === 'touch' || !(e.buttons & 1)) return;
@@ -683,13 +693,13 @@ document.addEventListener('pointerover', (e) => {
 });
 document.addEventListener('pointerup', () => {
   if (!stroke) return;
-  const { mode, cells } = stroke; stroke = null;
+  const { mode, cells, half: h } = stroke; stroke = null;
   const byPerson = {};
   for (const k of cells.keys()) { const [p, d] = k.split('|'); (byPerson[p] = byPerson[p] || []).push(d); }
-  for (const [pid, dates] of Object.entries(byPerson)) applyLocal(pid, dates, mode === 'paint' ? brush : null);
+  for (const [pid, dates] of Object.entries(byPerson)) applyLocal(pid, dates, mode === 'paint' ? brush : null, '', mode === 'paint' ? h : '');
   render();
   for (const [pid, dates] of Object.entries(byPerson)) {
-    api('leave.set', { userId: pid, dates, type: mode === 'paint' ? brush : null }).catch(async (err) => { toast(err.message, true); await load(); render(); });
+    api('leave.set', { userId: pid, dates, type: mode === 'paint' ? brush : null, half: h }).catch(async (err) => { toast(err.message, true); await load(); render(); });
   }
 });
 document.addEventListener('pointercancel', () => { if (stroke) { stroke = null; render(); } });
@@ -699,12 +709,12 @@ document.addEventListener('dragstart', (e) => { if (e.target.closest('.grid')) e
 function exportCsv() {
   const ppl = deptPeople(deptId), d = S.depts.find((x) => x.id === deptId);
   const q = (s) => '"' + String(s ?? '').replace(/"/g, '""') + '"';
-  const rows = [['Person', 'Department', 'Date', 'Day', 'Leave type', 'Counts as (days)', 'Note']];
+  const rows = [['Person', 'Department', 'Date', 'Day', 'Leave type', 'Length', 'Counts as (days)', 'Note']];
   for (const p of ppl) {
     const mine = Object.entries(S.leave).filter(([k]) => k.startsWith(p.id + '|')).map(([k, e]) => [k.split('|')[1], e]).sort();
     for (const [date, e] of mine) {
       const t = typeById(e.t); if (!t) continue;
-      rows.push([p.name, d.name, date, WDL[dowOf(date)], t.name, weight(date), e.n || '']);
+      rows.push([p.name, d.name, date, WDL[dowOf(date)], t.name, e.h === 'am' ? 'Half day (morning)' : e.h === 'pm' ? 'Half day (afternoon)' : 'Full day', weight(date) * (e.h ? 0.5 : 1), e.n || '']);
     }
   }
   const blob = new Blob(['﻿' + rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' });

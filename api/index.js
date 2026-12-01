@@ -310,7 +310,7 @@ const actions = {
   },
 
   /* Record or clear leave. Sundays and public holidays are skipped automatically. */
-  async 'leave.set'({ userId, dates, type, note }, me) {
+  async 'leave.set'({ userId, dates, type, note, half }, me) {
     const users = await db.hgetall('users');
     if (!users[userId]) fail(404, 'Person not found.');
     if (me.role === 'viewer') fail(403, 'Your account is view-only.');
@@ -325,7 +325,8 @@ const actions = {
       skipped = dates.length - ok.length;
       saved = ok.length;
       if (!ok.length) fail(400, 'Those days are Sundays or public holidays, so nothing was recorded.');
-      const val = JSON.stringify({ t: type, n: clean(note, 140), by: me.email });
+      const h = half === 'am' || half === 'pm' ? half : '';
+      const val = JSON.stringify({ t: type, n: clean(note, 140), by: me.email, ...(h ? { h } : {}) });
       await db.hset('leave', Object.fromEntries(ok.map((d) => [userId + '|' + d, val])));
     } else {
       await db.hdel('leave', dates.map((d) => userId + '|' + d));
