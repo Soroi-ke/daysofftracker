@@ -1,49 +1,50 @@
 # Soroi Leave Planner
 
-A shared leave calendar for **Reservations** and **Sales & Marketing** (and any department you add later).
+A shared leave calendar for **Reservations** and **Sales & Marketing** (and any department you add later), Dec 2026 – Dec 2027.
 
-- Sign in with your work email → choose a department → see the month calendar (Dec 2026 – Dec 2027).
-- Pick a leave type and click/drag over the days, or use **+ Add leave** for a date range.
-- Leave types are colour-coded **and** carry a letter (S, A, O, T, E) so they are readable when printed in black & white.
-- Summary tab counts days per person per leave type. Export CSV per department.
-- Admins (michela, leah, sonam, william, khensa @soroi.com) manage people, departments, leave types, admins and settings.
+- Everyone signs in with **email + password** and picks a department.
+- Pick a leave type, then click/drag over days, or use **+ Add leave** for a date range.
+- Leave types are colour-coded and carry a letter (S, A, O, T, E).
+- **Sundays and Kenyan public holidays never count** and can't be marked. Saturdays are shown but, by default, not counted (Admin → Settings: 0 / half / full day).
+- Summary tab counts leave days per person; Export CSV per department.
 
-## Deploy on Vercel (about 5 minutes)
+## Roles
 
-1. **Put the project on Vercel**
-   - Easiest: push this folder to a GitHub repo, then Vercel → *Add New → Project* → import it. Leave all build settings empty (Framework: *Other*).
-   - Or from this folder: `npx vercel` then `npx vercel --prod`.
-2. **Add the database** (this is what lets everyone see the same calendar)
-   - Vercel project → *Storage* → *Marketplace* → **Upstash Redis** → create (free tier is plenty) → connect to the project.
-   - This adds `KV_REST_API_URL` and `KV_REST_API_TOKEN` automatically (the app also accepts `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`).
-3. **Add environment variables** (Project → Settings → Environment Variables), then redeploy:
+| Role | Can do |
+|---|---|
+| **Admin** | Edit everything and everyone; manage users, departments, leave types, holidays, settings. |
+| **Team member** | Sign in and record/clear **their own** leave. Can see every department's calendar. |
+| **View only** | See calendars, nothing else. |
 
-| Variable | Purpose | Default |
-|---|---|---|
-| `APP_PIN` | A team PIN required at sign-in. **Strongly recommended** (see Security). | none |
-| `SESSION_SECRET` | Any long random string; signs login sessions. | database token |
-| `ADMIN_EMAILS` | Comma-separated built-in admins. | the five listed above |
-| `ALLOWED_DOMAIN` | Only this email domain (plus admins and people added with an email) can sign in. Empty = anyone. | `soroi.com` |
+`michela@soroi.com` is the only built-in admin (the owner: can't be removed or demoted). Admins add everyone else under **Admin → Users**: name, email, role, department and a starting password. The app shows the sign-in details once so you can share them; the person must choose their own password at first sign-in. Admins can reset a password at any time.
 
-4. Open the site, sign in as an admin → **Admin → People** and add the team (paste names one per line, per department).
+## Deploy on Vercel
 
-## How it works
+1. Import this repo in Vercel (Framework: *Other*, leave build settings empty).
+2. **Storage → Marketplace → Upstash Redis** → create and connect to the project (adds `KV_REST_API_URL` / `KV_REST_API_TOKEN`).
+3. Environment variables (Settings → Environment Variables), then redeploy:
 
-- **Who can edit:** Admin → Settings. Either *anyone signed in can edit anyone* (default, simplest) or *people edit only their own row* (give each person their email under Admin → People). Admins can always edit everyone.
-- **Calendar range:** Admin → Settings (max 60 months), so you can extend beyond Dec 2027 without touching code.
-- **Leave types:** Admin → Leave types: add, rename, recolour. Removing a type clears days marked with it.
-- **Busy-day warning:** Settings → "highlight days when N people are off". The "Off each day" row turns orange.
-- The page refreshes every 30 seconds so the team sees each other's updates.
+| Variable | Purpose |
+|---|---|
+| `ADMIN_PASSWORD` | Password for `michela@soroi.com`. Also works as a recovery password if she is ever locked out. **If you leave it unset**, the first visitor to the site sets Michela's password on a one-time setup screen, so open the site yourself right after deploying. |
+| `SESSION_SECRET` | Any long random string; signs login sessions. |
+| `OWNER_EMAIL` | Optional. Changes the built-in admin (default `michela@soroi.com`). |
 
-## Security note
+4. Sign in as Michela, then add the team under **Admin → Users**.
 
-Sign-in checks the email's domain but does **not** verify the person owns that mailbox, and admin addresses are listed above. Anyone who knows the PIN and types an admin's email gets admin rights. For an internal HR-style tool, set `APP_PIN` and share it only with the team. If you need real verification, the sign-in can be swapped for Google Workspace SSO or emailed magic links.
+Passwords are stored hashed (scrypt). 8 failed sign-ins lock that email for 15 minutes. Changing or resetting a password signs that person out everywhere.
+
+## Kenya public holidays
+
+Seeded for 2026–2028: New Year's Day, Good Friday, Easter Monday, Labour Day, Madaraka Day, Mazingira Day (10 Oct), Mashujaa Day, Jamhuri Day, Christmas, Boxing Day, plus Idd-ul-Fitr and Idd-ul-Azha for 2026–2027. A holiday on a Sunday moves to the Monday ("observed"), e.g. 11 Oct, 13 Dec and 27 Dec 2027.
+
+**Idd dates depend on moon sighting.** They're marked "to be confirmed": update them under **Admin → Public holidays** when the gazette notice is published. Admins can also add, rename or remove any holiday, or add a whole year with one click. Adding a holiday on a day that already has leave clears that leave.
 
 ## Files
 
 ```
-public/index.html   the whole front end
-api/index.js        serverless API (sign-in, state, leave, admin)
+public/index.html   front end
+api/index.js        serverless API
 vercel.json         function timeout
 ```
-No build step and no dependencies.
+No build step, no dependencies.

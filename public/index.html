@@ -148,6 +148,28 @@ table.grid{border-collapse:separate;border-spacing:0;user-select:none;-webkit-us
   main{padding-top:16px}
 }
 @media print{.top,.palette,.months,.tools,.tabs,.hint{display:none!important}.gridwrap{max-height:none}}
+
+/* v2: holidays, users, passwords */
+.grid thead th.sa{filter:brightness(.96)}
+.grid thead tr.r2 th.sa{filter:none;background:#F3E4D3}
+.grid thead th.hol,.grid thead tr.r2 th.hol{background:#8E3B2A;color:#fff;filter:none}
+.cell.sa{background:#FCF6EE}
+.cell.nw{background:repeating-linear-gradient(135deg,#F4ECE3 0 5px,#EBE0D4 5px 10px)}
+.cell.hol{background:repeating-linear-gradient(135deg,#F6DDD3 0 5px,#EDC9BB 5px 10px)}
+.hols{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin:0 0 10px;color:var(--ink)}
+.hols span{background:#F6DDD3;border-radius:8px;padding:2px 9px}
+.hols i{color:var(--muted)}
+.key{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-top:8px}
+.key .k{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line);vertical-align:-3px;margin-right:6px}
+.key .nwk{background:repeating-linear-gradient(135deg,#F4ECE3 0 3px,#E3D5C6 3px 6px)}
+.key .satk{background:#FCF6EE}
+.arow.u{grid-template-columns:1fr 1.3fr 150px 1fr auto}
+.arow.h{grid-template-columns:170px 1fr auto}
+.arow .btns{flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.pwrow{display:flex;gap:8px;margin-top:4px}.pwrow input{flex:1;margin:0!important;font-family:ui-monospace,Menlo,monospace}
+.copybox{white-space:pre-wrap;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;font-family:ui-monospace,Menlo,monospace;font-size:13px;margin:12px 0}
+input:disabled,select:disabled{background:var(--line2);color:var(--muted)}
+@media (max-width:720px){.arow.u,.arow.h{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -164,20 +186,29 @@ const WD = ['Su','Mo','Tu','We','Th','Fr','Sa'];
 const WDL = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const dim = (y, m) => new Date(y, m, 0).getDate();
 const dow = (y, m, d) => new Date(y, m - 1, d).getDay();
+const dowOf = (date) => new Date(date + 'T00:00:00').getDay();
 const todayStr = () => { const d = new Date(); return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate()); };
+const ymdD = (d) => ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
+const fmtNum = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+const longDate = (date) => { const [y, m, d] = date.split('-').map(Number); return `${WD[dow(y, m, d)]} ${d} ${MN[m - 1].slice(0, 3)} ${y}`; };
 const ls = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
   del(k) { try { localStorage.removeItem(k); } catch {} },
 };
+const genPassword = () => {
+  const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const a = new Uint32Array(12); crypto.getRandomValues(a);
+  return Array.from(a, (n) => chars[n % chars.length]).join('');
+};
 
 /* ---------- state ---------- */
 let S = null;                 // server state
-let CFG = { pinRequired: false, domain: 'soroi.com' };
+let CFG = { needsSetup: false, owner: 'michela@soroi.com' };
 let token = ls.get('slp_token');
 let view = token ? 'loading' : 'login';
-let deptId = null, tab = 'cal', month = null, brush = null, adminTab = 'people', sumPeriod = 'all';
-let stroke = null, busy = 0;
+let deptId = null, tab = 'cal', month = null, brush = null, adminTab = 'users', sumPeriod = 'all';
+let stroke = null;
 
 async function api(action, params = {}) {
   const r = await fetch('/api', {
@@ -187,7 +218,7 @@ async function api(action, params = {}) {
   });
   let data = {};
   try { data = await r.json(); } catch {}
-  if (r.status === 401 && action !== 'login') { logout(true); throw new Error(data.error || 'Please sign in again.'); }
+  if (r.status === 401 && !['login', 'password.change'].includes(action)) { logout(true); throw new Error(data.error || 'Please sign in again.'); }
   if (!r.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
@@ -196,11 +227,9 @@ function toast(msg, bad) {
   t.className = 'toast' + (bad ? ' bad' : '');
   t.textContent = msg;
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), bad ? 4500 : 2200);
+  setTimeout(() => t.remove(), bad ? 4500 : 2600);
 }
-async function run(fn) {
-  try { return await fn(); } catch (e) { toast(e.message, true); }
-}
+async function run(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
 async function load() {
   S = await api('state');
   if (!S.types.some((t) => t.id === brush) && brush !== 'erase') brush = S.types[0]?.id || 'erase';
@@ -209,10 +238,11 @@ async function load() {
     const now = todayStr().slice(0, 7);
     month = ms.some((m) => m.key === now) ? now : ms[0]?.key;
   }
-  if (deptId && !S.depts.some((d) => d.id === deptId)) { deptId = null; view = 'depts'; }
+  if (deptId && !S.depts.some((d) => d.id === deptId)) { deptId = null; if (view === 'dept') view = 'depts'; }
+  if (view === 'admin' && S.me.role !== 'admin') view = 'depts';
 }
 function logout(expired) {
-  token = null; ls.del('slp_token'); S = null; view = 'login'; render();
+  token = null; ls.del('slp_token'); S = null; view = 'login'; closeModal(); render();
   if (expired) toast('Please sign in again.', true);
 }
 
@@ -222,27 +252,37 @@ function monthsList() {
   const [sy, sm] = S.settings.start.split('-').map(Number);
   const [ey, em] = S.settings.end.split('-').map(Number);
   const out = [];
-  for (let y = sy, m = sm; y < ey || (y === ey && m <= em); m === 12 ? (y++, m = 1) : m++)
-    out.push({ key: `${y}-${pad(m)}`, y, m });
+  for (let y = sy, m = sm; y < ey || (y === ey && m <= em); m === 12 ? (y++, m = 1) : m++) out.push({ key: `${y}-${pad(m)}`, y, m });
   return out;
 }
 const typeById = (id) => S.types.find((t) => t.id === id);
-const deptPeople = (id) => S.people.filter((p) => p.dept === id);
-const canEdit = (p) => S.me.isAdmin || S.settings.editMode === 'anyone' || (p.email && p.email === S.me.email);
-const leaveOf = (pid, date) => S.leave[pid + '|' + date];
+const deptPeople = (id) => S.users.filter((u) => u.dept === id);
+const isAdmin = () => S.me.role === 'admin';
+const canEdit = (u) => isAdmin() || (S.me.role === 'user' && u.id === S.me.id);
+const leaveOf = (uid, date) => S.leave[uid + '|' + date];
+/** Sundays and public holidays can never hold leave */
+const markable = (date) => dowOf(date) !== 0 && !S.holidays[date];
+/** how much a day counts as leave: Sundays/holidays 0, Saturdays per setting, other days 1 */
+function weight(date) {
+  const w = dowOf(date);
+  if (w === 0 || S.holidays[date]) return 0;
+  return w === 6 ? S.settings.satWeight : 1;
+}
+const satText = () => ({ 0: 'Saturdays are not counted as leave days', 0.5: 'Saturdays count as half a leave day', 1: 'Saturdays count as a full leave day' }[S.settings.satWeight]);
 function offOn(date, people) {
   return people.map((p) => ({ p, e: leaveOf(p.id, date) })).filter((x) => x.e && typeById(x.e.t));
 }
 
 /* ---------- rendering ---------- */
 const app = $('#app');
+const LOGO = '<svg width="16" height="16" viewBox="0 0 32 32"><path d="M6 12h20M10 6v6M22 6v6M6 12v15h20V12" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function header() {
-  if (!S) return '';
   return `<header class="top"><div class="wrap">
-    <button class="brand" data-act="home" aria-label="Home"><span class="logo"><svg width="16" height="16" viewBox="0 0 32 32"><path d="M6 12h20M10 6v6M22 6v6M6 12v15h20V12" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Soroi Leave Planner</button>
+    <button class="brand" data-act="home" aria-label="Home"><span class="logo">${LOGO}</span>Soroi Leave Planner</button>
     <span class="spacer"></span>
-    <div class="who">${esc(S.me.name)}${S.me.isAdmin ? '<span class="badge">Admin</span>' : ''}<br>${esc(S.me.email)}</div>
-    ${S.me.isAdmin ? '<button class="btn sm" data-act="admin">Admin</button>' : ''}
+    <div class="who">${esc(S.me.name)}<span class="badge">${esc(S.me.role === 'admin' ? 'Admin' : S.me.role === 'viewer' ? 'View only' : 'Team')}</span><br>${esc(S.me.email)}</div>
+    ${isAdmin() ? '<button class="btn sm" data-act="admin">Admin</button>' : ''}
+    <button class="btn sm" data-act="pw">Password</button>
     <button class="btn sm" data-act="logout">Sign out</button>
   </div></header>`;
 }
@@ -255,17 +295,22 @@ function render() {
   else if (view === 'admin') body = renderAdmin();
   const warn = !S.persistent ? '<div class="warn"><b>Demo mode:</b> no database is connected, so data will reset. Connect Upstash Redis in Vercel (see README).</div>' : '';
   app.innerHTML = header() + `<main><div class="wrap">${warn}${body}</div></main>`;
+  if (S.me.mustChange && !$('#modal')) passwordModal(true);
 }
 
 function renderLogin() {
-  app.innerHTML = `<form class="login" id="loginForm">
+  const setup = CFG.needsSetup;
+  app.innerHTML = `<form class="login" id="${setup ? 'setupForm' : 'loginForm'}">
     <div class="logo" style="width:40px;height:40px;border-radius:10px"><svg width="22" height="22" viewBox="0 0 32 32"><path d="M6 12h20M10 6v6M22 6v6M6 12v15h20V12" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-    <h1>Soroi Leave Planner</h1>
-    <p>Sign in with your work email to see and record leave.</p>
-    <label class="f">Work email<input type="email" id="email" required autocomplete="email" placeholder="name@${esc(CFG.domain || 'soroi.com')}" value="${esc(ls.get('slp_email') || '')}"></label>
-    ${CFG.pinRequired ? '<label class="f">Team PIN<input type="password" id="pin" required autocomplete="current-password"></label>' : ''}
+    <h1>${setup ? 'Set up your account' : 'Soroi Leave Planner'}</h1>
+    <p>${setup ? `First-time setup for <b>${esc(CFG.owner)}</b>. Choose a password (8+ characters).` : 'Sign in with your work email and password.'}</p>
+    ${setup ? `<label class="f">Password<input type="password" id="pw1" required minlength="8" autocomplete="new-password"></label>
+      <label class="f">Confirm password<input type="password" id="pw2" required minlength="8" autocomplete="new-password"></label>`
+    : `<label class="f">Work email<input type="email" id="email" required autocomplete="username" placeholder="name@soroi.com" value="${esc(ls.get('slp_email') || '')}"></label>
+      <label class="f">Password<input type="password" id="password" required autocomplete="current-password"></label>`}
     <div class="err" id="loginErr"></div>
-    <button class="btn primary" style="width:100%;padding:10px">Continue</button>
+    <button class="btn primary" style="width:100%;padding:10px">${setup ? 'Create account' : 'Sign in'}</button>
+    ${setup ? '' : '<p class="note" style="margin:14px 0 0">Forgot your password? Ask an admin to reset it.</p>'}
   </form>`;
 }
 
@@ -274,16 +319,17 @@ function renderDepts() {
   const cards = S.depts.map((d) => {
     const ppl = deptPeople(d.id);
     const off = offOn(today, ppl);
-    const chips = off.length
-      ? off.map((x) => `<span class="chip"><span class="dot" style="background:${esc(typeById(x.e.t).color)}"></span>${esc(x.p.name)} · ${esc(typeById(x.e.t).name)}</span>`).join('')
-      : '<span class="none">Everyone is in today</span>';
+    const hol = S.holidays[today];
+    const chips = hol ? `<span class="chip">🇰🇪 Public holiday · ${esc(hol.n)}</span>`
+      : off.length ? off.map((x) => `<span class="chip"><span class="dot" style="background:${esc(typeById(x.e.t).color)}"></span>${esc(x.p.name)} · ${esc(typeById(x.e.t).name)}</span>`).join('')
+      : `<span class="none">${dowOf(today) === 0 ? 'Sunday' : 'Everyone is in today'}</span>`;
     return `<button class="dcard" data-act="open-dept" data-id="${esc(d.id)}">
       <h2>${esc(d.name)}</h2>
       <div class="meta">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</div>
       <div class="offnow">Off today</div><div class="chips">${chips}</div>
     </button>`;
   }).join('');
-  return `<div class="hello"><h1>Hello, ${esc(S.me.name)}</h1><p>Choose your department to open its leave calendar.</p></div>
+  return `<div class="hello"><h1>Hello, ${esc(S.me.name)}</h1><p>Choose a department to open its leave calendar.</p></div>
     <div class="cards">${cards || '<p class="none">No departments yet. An admin can add them under Admin.</p>'}</div>`;
 }
 
@@ -292,47 +338,60 @@ function renderDept() {
   const ppl = deptPeople(deptId);
   const ms = monthsList();
   const now = todayStr().slice(0, 7);
-  const idx = ms.findIndex((m) => m.key === month);
-  const mchips = ms.map((m) => `<button class="mchip${m.key === month ? ' on' : ''}${m.key === now ? ' now' : ''}" data-act="month" data-m="${m.key}">${MN[m.m - 1].slice(0, 3)}<small>${m.y}</small></button>`).join('');
+  const m = ms.find((x) => x.key === month);
+  const mchips = ms.map((x) => `<button class="mchip${x.key === month ? ' on' : ''}${x.key === now ? ' now' : ''}" data-act="month" data-m="${x.key}">${MN[x.m - 1].slice(0, 3)}<small>${x.y}</small></button>`).join('');
+  const canPaint = S.me.role !== 'viewer';
   const palette = S.types.map((t) => `<button class="brush${brush === t.id ? ' on' : ''}" data-act="brush" data-b="${esc(t.id)}"><span class="sw" style="background:${esc(t.color)}">${esc(t.code)}</span>${esc(t.name)}</button>`).join('')
     + `<button class="brush${brush === 'erase' ? ' on' : ''}" data-act="brush" data-b="erase"><span class="sw" style="background:#fff;color:#7A6E66;border:1px dashed #bbb">✕</span>Clear</button>`;
   const off = offOn(todayStr(), ppl);
   const sub = off.length ? 'Off today: ' + off.map((x) => esc(x.p.name)).join(', ') : '';
+  const mine = ppl.some((u) => u.id === S.me.id);
+  const hint = S.me.role === 'viewer' ? 'Your account is view-only.'
+    : isAdmin() ? 'Pick a leave type, then click or drag across days. Click a coloured day with the same brush to remove it.'
+    : mine ? 'Pick a leave type, then click or drag across days in <b>your own row</b>. Click a coloured day with the same brush to remove it.'
+    : 'You can view this team’s calendar. You can only record your own leave, in your own department.';
+  const hols = m ? Object.entries(S.holidays).filter(([date]) => date.startsWith(m.key)).sort() : [];
+  const holLine = hols.length ? `<div class="hols"><b>Public holidays:</b> ${hols.map(([date, h]) => `<span>${esc(longDate(date))} · ${esc(h.n)}${h.p ? ' <i title="Moon-dependent date, confirmed by gazette notice">(to be confirmed)</i>' : ''}</span>`).join('')}</div>` : '';
+  const canAdd = ppl.some(canEdit);
   return `<div class="head"><div><h1>${esc(d.name)}</h1><div class="sub">${sub}</div></div><span class="spacer"></span>
       <button class="btn" data-act="export">Export CSV</button>
-      <button class="btn primary" data-act="add-leave">+ Add leave</button></div>
+      ${canAdd ? '<button class="btn primary" data-act="add-leave">+ Add leave</button>' : ''}</div>
     <div class="tabs"><button class="tab${tab === 'cal' ? ' on' : ''}" data-act="tab" data-t="cal">Calendar</button><button class="tab${tab === 'sum' ? ' on' : ''}" data-act="tab" data-t="sum">Summary</button></div>
     ${tab === 'cal' ? `
       <div class="months">${mchips}</div>
-      <div class="palette"><span class="lbl">Brush</span>${palette}</div>
-      <p class="hint">Pick a leave type, then click or drag across days to mark them. Click a coloured day with the same brush to remove it. Use “Add leave” for a date range.</p>
-      ${gridHtml(ppl, ms[idx])}` : summaryHtml(ppl, ms)}`;
+      ${canPaint ? `<div class="palette"><span class="lbl">Brush</span>${palette}</div>` : ''}
+      <p class="hint">${hint} Sundays and public holidays can’t be marked. ${esc(satText())}.</p>
+      ${holLine}
+      ${gridHtml(ppl, m)}
+      <div class="key"><span><i class="k nwk"></i>Sunday / public holiday</span><span><i class="k satk"></i>Saturday</span></div>` : summaryHtml(ppl, ms)}`;
 }
 
 function gridHtml(ppl, m) {
   if (!m) return '';
   const n = dim(m.y, m.m), today = todayStr();
-  let r1 = `<tr class="r1"><th class="name" rowspan="1">${MN[m.m - 1]} ${m.y}</th>`, r2 = '<tr class="r2"><th class="name"></th>';
+  let r1 = `<tr class="r1"><th class="name">${MN[m.m - 1]} ${m.y}</th>`, r2 = '<tr class="r2"><th class="name"></th>';
   for (let d = 1; d <= n; d++) {
-    const w = dow(m.y, m.m, d), we = w === 0 || w === 6, t = ymd(m.y, m.m, d) === today;
-    r1 += `<th class="${we ? 'we' : ''}${t ? ' today' : ''}">${d}</th>`;
-    r2 += `<th class="${we ? 'we' : ''}${t ? ' today' : ''}">${WD[w]}</th>`;
+    const date = ymd(m.y, m.m, d), w = dow(m.y, m.m, d), h = S.holidays[date];
+    const cls = `${w === 0 ? 'we' : w === 6 ? 'sa' : ''}${h ? ' hol' : ''}${date === today ? ' today' : ''}`;
+    r1 += `<th class="${cls}" ${h ? `title="${esc(h.n)}"` : ''}>${d}</th>`;
+    r2 += `<th class="${cls}" ${h ? `title="${esc(h.n)}"` : ''}>${h ? 'PH' : WD[w]}</th>`;
   }
   let rows = '';
   for (const p of ppl) {
     const ed = canEdit(p);
-    rows += `<tr><th class="name${p.email && p.email === S.me.email ? ' me' : ''}" title="${esc(p.name)}">${esc(p.name)}</th>`;
+    rows += `<tr><th class="name${p.id === S.me.id ? ' me' : ''}" title="${esc(p.name)}">${esc(p.name)}</th>`;
     for (let d = 1; d <= n; d++) {
-      const date = ymd(m.y, m.m, d), w = dow(m.y, m.m, d), e = leaveOf(p.id, date), t = e && typeById(e.t);
-      const label = t ? `${p.name} · ${t.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}${e.n ? ' — ' + e.n : ''}` : `${p.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}`;
-      rows += `<td class="cell${w === 0 || w === 6 ? ' we' : ''}${date === today ? ' today' : ''}${ed ? ' edit' : ''}${t ? ' has' : ''}" data-p="${esc(p.id)}" data-d="${date}" title="${esc(label)}"${t ? ` style="background:${esc(t.color)}"` : ''}>${t ? esc(t.code) : ''}</td>`;
+      const date = ymd(m.y, m.m, d), w = dow(m.y, m.m, d), h = S.holidays[date], e = leaveOf(p.id, date), t = e && typeById(e.t);
+      const nw = w === 0 || !!h;
+      const label = h ? `${h.n} (public holiday)` : t ? `${p.name} · ${t.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}${e.n ? ' — ' + e.n : ''}` : `${p.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}`;
+      rows += `<td class="cell${nw ? ' nw' : w === 6 ? ' sa' : ''}${h ? ' hol' : ''}${date === today ? ' today' : ''}${ed && !nw ? ' edit' : ''}${t ? ' has' : ''}" data-p="${esc(p.id)}" data-d="${date}" title="${esc(label)}"${t ? ` style="background:${esc(t.color)}"` : ''}>${t ? esc(t.code) : ''}</td>`;
     }
     rows += '</tr>';
   }
-  if (!ppl.length) rows = `<tr><td colspan="${n + 1}" class="emptyrow">No one in this department yet.${S.me.isAdmin ? ' Add people under Admin → People.' : ' Ask an admin to add the team.'}</td></tr>`;
+  if (!ppl.length) rows = `<tr><td colspan="${n + 1}" class="emptyrow">No one in this department yet.${isAdmin() ? ' Add people under Admin → Users.' : ' Ask an admin to add the team.'}</td></tr>`;
   let cov = '<tr class="cov"><th class="name">Off each day</th>';
   for (let d = 1; d <= n; d++) {
-    const c = offOn(ymd(m.y, m.m, d), ppl).length;
+    const date = ymd(m.y, m.m, d), c = offOn(date, ppl).length;
     cov += `<td class="${S.settings.clash && c >= S.settings.clash ? 'clash' : ''}">${c || ''}</td>`;
   }
   cov += '</tr>';
@@ -348,84 +407,123 @@ function summaryHtml(ppl, ms) {
     if (!counts[pid] || !typeById(e.t)) continue;
     if (sumPeriod !== 'all' && !date.startsWith(sumPeriod)) continue;
     if (date.slice(0, 7) < ms[0].key || date.slice(0, 7) > ms.at(-1).key) continue;
-    counts[pid][e.t] = (counts[pid][e.t] || 0) + 1;
-    tot[e.t] = (tot[e.t] || 0) + 1;
+    const w = weight(date);
+    counts[pid][e.t] = (counts[pid][e.t] || 0) + w;
+    tot[e.t] = (tot[e.t] || 0) + w;
   }
+  const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
   const head = S.types.map((t) => `<th><span class="dot" style="background:${esc(t.color)}"></span>${esc(t.name)}</th>`).join('');
   const rows = ppl.map((p) => {
     const c = counts[p.id];
-    return `<tr><td>${esc(p.name)}</td>${S.types.map((t) => `<td>${c[t.id] || '–'}</td>`).join('')}<td><b>${Object.values(c).reduce((a, b) => a + b, 0)}</b></td></tr>`;
+    return `<tr><td>${esc(p.name)}</td>${S.types.map((t) => `<td>${c[t.id] ? fmtNum(c[t.id]) : '–'}</td>`).join('')}<td><b>${fmtNum(sum(c))}</b></td></tr>`;
   }).join('');
-  const foot = `<tr><td>Team total</td>${S.types.map((t) => `<td>${tot[t.id] || 0}</td>`).join('')}<td>${Object.values(tot).reduce((a, b) => a + b, 0)}</td></tr>`;
+  const foot = `<tr><td>Team total</td>${S.types.map((t) => `<td>${fmtNum(tot[t.id] || 0)}</td>`).join('')}<td>${fmtNum(sum(tot))}</td></tr>`;
   return `<div class="tools"><label style="font-size:13px;font-weight:600;color:var(--muted)">Period <select data-chg="period">${opts}</select></label></div>
     <div class="panel" style="overflow:auto"><table class="sumtable"><thead><tr><th>Name</th>${head}<th>Total days</th></tr></thead><tbody>${rows || `<tr><td colspan="${S.types.length + 2}" class="none">No people yet.</td></tr>`}</tbody><tfoot>${foot}</tfoot></table></div>
-    <p class="note" style="margin-top:10px">Counts every day marked, weekends included.</p>`;
+    <p class="note" style="margin-top:10px">Sundays and Kenyan public holidays are never counted. ${esc(satText())}.</p>`;
 }
 
 /* ----- admin ----- */
+const roleLabel = { admin: 'Admin', user: 'Team member', viewer: 'View only' };
 function renderAdmin() {
-  const T = [['people', 'People'], ['depts', 'Departments'], ['types', 'Leave types'], ['admins', 'Admins'], ['settings', 'Settings']];
+  const T = [['users', 'Users'], ['depts', 'Departments'], ['types', 'Leave types'], ['holidays', 'Public holidays'], ['settings', 'Settings']];
   const tabs = `<div class="tabs">${T.map(([k, l]) => `<button class="tab${adminTab === k ? ' on' : ''}" data-act="admin-tab" data-t="${k}">${l}</button>`).join('')}</div>`;
+  const dopts = (sel, none) => (none ? `<option value=""${!sel ? ' selected' : ''}>— No department —</option>` : '') + S.depts.map((d) => `<option value="${esc(d.id)}"${d.id === sel ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
+  const ropts = (sel) => Object.entries(roleLabel).map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${l}</option>`).join('');
   let body = '';
-  if (adminTab === 'people') {
-    const dopts = (sel) => S.depts.map((d) => `<option value="${esc(d.id)}"${d.id === sel ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
-    body = `<div class="panel"><h3>Add people</h3>
-      <div class="row2" style="margin-top:12px"><label class="f">Department<select id="np-dept">${dopts(deptId)}</select></label>
-      <label class="f">Email <span style="font-weight:400">(optional, single person)</span><input id="np-email" type="email" placeholder="name@soroi.com"></label></div>
-      <label class="f">Name(s) — one per line to add several at once<textarea id="np-name" rows="3" placeholder="Mercy&#10;Eric&#10;Kathy"></textarea></label>
-      <button class="btn primary" data-act="p-add">Add</button>
-      <p class="note" style="margin-bottom:0">Adding someone’s email lets them edit their own row when editing is set to “own row only”.</p></div>`
-      + S.depts.map((d) => `<div class="sec">${esc(d.name)}</div><div class="alist">${deptPeople(d.id).map((p) => `<div class="arow" data-row data-id="${esc(p.id)}">
-        <input value="${esc(p.name)}" data-chg="p-upd" data-f="name" aria-label="Name">
-        <input value="${esc(p.email || '')}" data-chg="p-upd" data-f="email" placeholder="email (optional)" aria-label="Email">
-        <select data-chg="p-upd" data-f="dept" aria-label="Department">${dopts(p.dept)}</select>
-        <span class="btns"><button class="btn sm" data-act="p-move" data-id="${esc(p.id)}" data-dir="up" aria-label="Move up">▲</button><button class="btn sm" data-act="p-move" data-id="${esc(p.id)}" data-dir="down" aria-label="Move down">▼</button><button class="btn sm danger" data-act="p-del" data-id="${esc(p.id)}">Remove</button></span></div>`).join('') || '<span class="none">No one yet.</span>'}</div>`).join('');
+  if (adminTab === 'users') {
+    const row = (u) => `<div class="arow u" data-row data-id="${esc(u.id)}">
+        <input value="${esc(u.name)}" data-chg="u-upd" data-f="name" aria-label="Name">
+        <input value="${esc(u.email)}" data-chg="u-upd" data-f="email" aria-label="Email" ${u.owner ? 'disabled' : ''}>
+        <select data-chg="u-upd" data-f="role" aria-label="Role" ${u.owner ? 'disabled' : ''}>${ropts(u.role)}</select>
+        <select data-chg="u-upd" data-f="dept" aria-label="Department">${dopts(u.dept, true)}</select>
+        <span class="btns"><button class="btn sm" data-act="u-move" data-id="${esc(u.id)}" data-dir="up" aria-label="Move up">▲</button><button class="btn sm" data-act="u-move" data-id="${esc(u.id)}" data-dir="down" aria-label="Move down">▼</button><button class="btn sm" data-act="u-reset" data-id="${esc(u.id)}">Reset password</button>${u.owner ? '<span class="badge">Owner</span>' : u.id === S.me.id ? '' : `<button class="btn sm danger" data-act="u-del" data-id="${esc(u.id)}">Remove</button>`}</span></div>`;
+    const groups = [...S.depts.map((d) => [d.name, S.users.filter((u) => u.dept === d.id)]), ['No department (not shown on a calendar)', S.users.filter((u) => !u.dept)]];
+    body = `<div class="panel"><h3>Add a person</h3>
+      <div class="row2" style="margin-top:12px"><label class="f">Full name<input id="nu-name" placeholder="e.g. Mercy"></label>
+      <label class="f">Work email<input id="nu-email" type="email" placeholder="name@soroi.com"></label></div>
+      <div class="row2"><label class="f">Role<select id="nu-role">${ropts('user')}</select></label>
+      <label class="f">Department<select id="nu-dept">${dopts(deptId || S.depts[0]?.id, true)}</select></label></div>
+      <label class="f">Starting password <span style="font-weight:400">(they must change it at first sign-in)</span>
+        <span class="pwrow"><input id="nu-pw" value="${esc(genPassword())}" autocomplete="off"><button type="button" class="btn" data-act="gen-pw">Generate</button></span></label>
+      <button class="btn primary" data-act="u-add">Create account</button>
+      <p class="note" style="margin-bottom:0"><b>Admin</b> edits everything and everyone. <b>Team member</b> signs in and records their own leave. <b>View only</b> can see calendars but not edit.</p></div>`
+      + groups.map(([name, list]) => `<div class="sec">${esc(name)}</div><div class="alist">${list.map(row).join('') || '<span class="none">No one yet.</span>'}</div>`).join('');
   } else if (adminTab === 'depts') {
     body = `<div class="panel"><h3>Departments</h3><div class="alist" style="margin-top:12px">${S.depts.map((d) => `<div class="arow d" data-row data-id="${esc(d.id)}"><input value="${esc(d.name)}" data-chg="d-upd" aria-label="Department name"><button class="btn sm danger" data-act="d-del" data-id="${esc(d.id)}">Remove</button></div>`).join('')}</div>
       <div class="sec">Add a department</div><div class="arow d"><input id="nd-name" placeholder="e.g. Finance"><button class="btn primary" data-act="d-add">Add</button></div></div>`;
   } else if (adminTab === 'types') {
     body = `<div class="panel"><h3>Leave types</h3><p class="note">Each type has a colour and a short code shown inside the calendar cell.</p><div class="alist" style="margin-top:12px">${S.types.map((t) => `<div class="arow t" data-row data-id="${esc(t.id)}"><input type="color" value="${esc(t.color)}" data-chg="t-upd" data-f="color" aria-label="Colour"><input value="${esc(t.name)}" data-chg="t-upd" data-f="name" aria-label="Name"><input value="${esc(t.code)}" maxlength="2" data-chg="t-upd" data-f="code" aria-label="Code"><button class="btn sm danger" data-act="t-del" data-id="${esc(t.id)}">Remove</button></div>`).join('')}</div>
       <div class="sec">Add a leave type</div><div class="arow t"><input type="color" id="nt-color" value="#2A9D8F"><input id="nt-name" placeholder="e.g. Study leave"><input id="nt-code" maxlength="2" placeholder="SL"><button class="btn primary" data-act="t-add">Add</button></div></div>`;
-  } else if (adminTab === 'admins') {
-    body = `<div class="panel"><h3>Admins</h3><p class="note">Admins can edit anyone’s leave and manage people, departments, leave types and settings.</p><div class="alist" style="margin-top:12px">${S.admins.map((a) => `<div class="arow a"><span>${esc(a.email)}${a.builtin ? ' <span class="note">(built in)</span>' : ''}</span>${a.builtin ? '' : `<button class="btn sm danger" data-act="a-del" data-e="${esc(a.email)}">Remove</button>`}</div>`).join('')}</div>
-      <div class="sec">Add an admin</div><div class="arow a"><input id="na-email" type="email" placeholder="name@soroi.com"><button class="btn primary" data-act="a-add">Add</button></div></div>`;
+  } else if (adminTab === 'holidays') {
+    const byYear = {};
+    for (const [date, h] of Object.entries(S.holidays).sort()) (byYear[date.slice(0, 4)] = byYear[date.slice(0, 4)] || []).push([date, h]);
+    body = `<div class="panel"><h3>Kenya public holidays</h3>
+      <p class="note">Public holidays (and Sundays) never count as leave and can’t be marked on the calendar. A holiday that falls on a Sunday moves to the following Monday (shown as “observed”). Idd-ul-Fitr and Idd-ul-Azha depend on the moon: change their dates here when the gazette notice is out.</p>
+      <div class="arow h" style="margin-top:12px"><input type="date" id="nh-date"><input id="nh-name" placeholder="Holiday name (e.g. Election day)"><button class="btn primary" data-act="h-add">Add holiday</button></div>
+      <div class="arow h" style="margin-top:8px"><input type="number" id="hy-year" min="2024" max="2040" value="${esc((S.settings.end || '2027').slice(0, 4))}"><span class="note">Add the standard Kenyan holidays for this year</span><button class="btn" data-act="h-year">Add year</button></div></div>`
+      + Object.entries(byYear).map(([y, list]) => `<div class="sec">${y}</div><div class="alist">${list.map(([date, h]) => `<div class="arow h" data-row data-date="${date}"><input type="date" value="${date}" data-chg="h-upd" data-f="date" aria-label="Date"><input value="${esc(h.n)}" data-chg="h-upd" data-f="name" aria-label="Name"><span class="btns"><span class="note">${WDL[dowOf(date)].slice(0, 3)}${h.p ? ' · <i title="Moon-dependent">to be confirmed</i>' : ''}</span><button class="btn sm danger" data-act="h-del" data-date="${date}">Remove</button></span></div>`).join('')}</div>`).join('');
   } else {
     const st = S.settings;
     body = `<div class="panel" style="max-width:560px"><h3>Settings</h3><div style="margin-top:12px">
-      <label class="f">Who can edit leave?
-        <select id="s-edit"><option value="anyone"${st.editMode === 'anyone' ? ' selected' : ''}>Anyone signed in can edit anyone in the team</option><option value="own"${st.editMode === 'own' ? ' selected' : ''}>People can edit only their own row (admins edit all)</option></select></label>
       <div class="row2"><label class="f">Calendar starts<input type="month" id="s-start" value="${esc(st.start)}"></label><label class="f">Calendar ends<input type="month" id="s-end" value="${esc(st.end)}"></label></div>
+      <label class="f">A Saturday counts as<select id="s-sat"><option value="0"${st.satWeight === 0 ? ' selected' : ''}>Not a leave day (0)</option><option value="0.5"${st.satWeight === 0.5 ? ' selected' : ''}>Half a leave day (0.5)</option><option value="1"${st.satWeight === 1 ? ' selected' : ''}>A full leave day (1)</option></select></label>
       <label class="f">Highlight days when this many people are off (0 = never)<input type="number" id="s-clash" min="0" max="50" value="${st.clash}"></label>
-      <button class="btn primary" data-act="s-save">Save settings</button></div></div>`;
+      <button class="btn primary" data-act="s-save">Save settings</button>
+      <p class="note">Sundays and public holidays never count as leave, whatever you choose here.</p></div></div>`;
   }
   return `<div class="head"><h1>Admin</h1><span class="spacer"></span><button class="btn" data-act="home">Back to departments</button></div>${tabs}${body}`;
 }
 
-/* ---------- modal ---------- */
-function openModal(html) {
+/* ---------- modals ---------- */
+function openModal(html, locked) {
   closeModal();
   const b = document.createElement('div');
-  b.className = 'back'; b.id = 'modal';
+  b.className = 'back'; b.id = 'modal'; if (locked) b.dataset.locked = '1';
   b.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
-  b.addEventListener('mousedown', (e) => { if (e.target === b) closeModal(); });
+  b.addEventListener('mousedown', (e) => { if (e.target === b && !locked) closeModal(); });
   document.body.appendChild(b);
-  const f = b.querySelector('input,select,textarea'); if (f) f.focus();
+  const f = b.querySelector('input:not([readonly]),select,textarea'); if (f) f.focus();
 }
 function closeModal() { const m = $('#modal'); if (m) m.remove(); }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', (e) => { const m = $('#modal'); if (e.key === 'Escape' && m && !m.dataset.locked) closeModal(); });
+
+function passwordModal(forced) {
+  openModal(`<h2>${forced ? 'Choose your own password' : 'Change password'}</h2>
+    ${forced ? '<p class="note" style="margin-top:-6px">An admin created your account with a starting password. Please choose a new one to continue.</p>' : ''}
+    <form id="pwForm">
+      <label class="f">Current password<input type="password" id="pw-cur" required autocomplete="current-password"></label>
+      <label class="f">New password (8+ characters)<input type="password" id="pw-new" required minlength="8" autocomplete="new-password"></label>
+      <label class="f">Confirm new password<input type="password" id="pw-new2" required minlength="8" autocomplete="new-password"></label>
+      <div class="err" id="pw-err"></div>
+      <div class="actions">${forced ? '<button type="button" class="btn" data-act="logout">Sign out</button>' : '<button type="button" class="btn" data-act="close">Cancel</button>'}<button class="btn primary">Save password</button></div>
+    </form>`, forced);
+}
+function credentialsModal(name, email, password, reset) {
+  openModal(`<h2>${reset ? 'Password reset' : 'Account created'}</h2>
+    <p>Share these sign-in details with <b>${esc(name)}</b>. They’ll be asked to choose their own password the first time they sign in. This password won’t be shown again.</p>
+    <div class="copybox" id="cred">Site: ${esc(location.origin)}\nEmail: ${esc(email)}\nPassword: ${esc(password)}</div>
+    <div class="actions"><button class="btn" data-act="copy-cred">Copy</button><button class="btn primary" data-act="close">Done</button></div>`);
+}
+function resetModal(id) {
+  const u = S.users.find((x) => x.id === id);
+  openModal(`<h2>Reset password</h2><p>Set a new password for <b>${esc(u.name)}</b>. They’ll choose their own at next sign-in.</p>
+    <form id="resetForm" data-id="${esc(id)}"><label class="f">New password<span class="pwrow"><input id="rs-pw" value="${esc(genPassword())}" autocomplete="off" required minlength="8"><button type="button" class="btn" data-act="gen-pw2">Generate</button></span></label>
+    <div class="actions"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Set password</button></div></form>`);
+}
 
 function addLeaveModal() {
   const ppl = deptPeople(deptId).filter(canEdit);
-  if (!ppl.length) return toast('There is no one you can add leave for yet.', true);
+  if (!ppl.length) return toast('There is no one you can add leave for here.', true);
   const ms = monthsList(), first = `${ms[0].key}-01`, last = ymd(ms.at(-1).y, ms.at(-1).m, dim(ms.at(-1).y, ms.at(-1).m));
   const def = (month || ms[0].key) + '-01';
-  const mine = ppl.find((p) => p.id === S.me.personId) || ppl[0];
+  const mine = ppl.find((p) => p.id === S.me.id) || ppl[0];
   openModal(`<h2>Add leave</h2><form id="leaveForm">
-    <label class="f">Who<select id="lf-p">${ppl.map((p) => `<option value="${esc(p.id)}"${p.id === mine.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    ${ppl.length > 1 ? `<label class="f">Who<select id="lf-p">${ppl.map((p) => `<option value="${esc(p.id)}"${p.id === mine.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : `<input type="hidden" id="lf-p" value="${esc(mine.id)}"><p>For <b>${esc(mine.name)}</b></p>`}
     <label class="f">Type<select id="lf-t">${S.types.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
     <div class="row2"><label class="f">From<input type="date" id="lf-from" min="${first}" max="${last}" value="${def}" required></label><label class="f">To<input type="date" id="lf-to" min="${first}" max="${last}" value="${def}" required></label></div>
-    <label class="check"><input type="checkbox" id="lf-wk"> Skip Saturdays and Sundays</label>
     <label class="f">Note (optional)<input id="lf-n" maxlength="140" placeholder="e.g. ITB Berlin, family trip"></label>
+    <p class="note" style="margin-top:-4px">Sundays and public holidays are skipped automatically. ${esc(satText())}.</p>
     <div class="err" id="lf-err"></div>
     <div class="actions"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save leave</button></div></form>`);
 }
@@ -440,44 +538,64 @@ function applyLocal(pid, dates, type, note) {
 async function setLeave(pid, dates, type, note) {
   applyLocal(pid, dates, type, note);
   let ok = true;
-  try { await api('leave.set', { personId: pid, dates, type, note }); }
+  try { await api('leave.set', { userId: pid, dates, type, note }); }
   catch (e) { ok = false; toast(e.message, true); await load(); }
   render();
   return ok;
 }
 async function admin(action, params, msg) {
-  await run(async () => { await api(action, params); await load(); if (msg) toast(msg); render(); });
+  return run(async () => { const r = await api(action, params); await load(); if (msg) toast(msg); render(); return r; });
 }
 const val = (id) => ($('#' + id) || {}).value;
 
 document.addEventListener('submit', async (e) => {
-  if (e.target.id === 'loginForm') {
+  const id = e.target.id;
+  if (id === 'loginForm') {
     e.preventDefault();
-    const email = val('email'), pin = val('pin');
+    const email = val('email');
     $('#loginErr').textContent = '';
     try {
-      const r = await api('login', { email, pin });
+      const r = await api('login', { email, password: val('password') });
       token = r.token; ls.set('slp_token', token); ls.set('slp_email', email.trim());
       view = 'loading'; render(); await load(); view = 'depts'; render();
-    } catch (err) { view = 'login'; renderLogin(); $('#loginErr').textContent = err.message; }
+    } catch (err) { view = 'login'; renderLogin(); $('#email').value = email; $('#loginErr').textContent = err.message; }
   }
-  if (e.target.id === 'leaveForm') {
+  if (id === 'setupForm') {
     e.preventDefault();
-    const from = val('lf-from'), to = val('lf-to'), skip = $('#lf-wk').checked;
+    if (val('pw1') !== val('pw2')) { $('#loginErr').textContent = 'The two passwords do not match.'; return; }
+    try {
+      const r = await api('setup', { password: val('pw1') });
+      token = r.token; ls.set('slp_token', token); CFG.needsSetup = false;
+      view = 'loading'; render(); await load(); view = 'depts'; render();
+    } catch (err) { $('#loginErr').textContent = err.message; }
+  }
+  if (id === 'pwForm') {
+    e.preventDefault();
+    if (val('pw-new') !== val('pw-new2')) { $('#pw-err').textContent = 'The two new passwords do not match.'; return; }
+    try {
+      const r = await api('password.change', { current: val('pw-cur'), next: val('pw-new') });
+      token = r.token; ls.set('slp_token', token); closeModal(); await load(); render(); toast('Password updated');
+    } catch (err) { $('#pw-err').textContent = err.message; }
+  }
+  if (id === 'resetForm') {
+    e.preventDefault();
+    const uid = e.target.dataset.id, pw = val('rs-pw'), u = S.users.find((x) => x.id === uid);
+    const r = await admin('users.update', { id: uid, password: pw });
+    if (r) credentialsModal(u.name, u.email, pw, true);
+  }
+  if (id === 'leaveForm') {
+    e.preventDefault();
+    const from = val('lf-from'), to = val('lf-to');
     if (to < from) { $('#lf-err').textContent = 'The end date must not be before the start date.'; return; }
     const dates = [];
-    for (let d = new Date(from + 'T00:00:00'); ymdD(d) <= to; d.setDate(d.getDate() + 1)) {
-      if (skip && (d.getDay() === 0 || d.getDay() === 6)) continue;
-      dates.push(ymdD(d));
-    }
-    if (!dates.length) { $('#lf-err').textContent = 'No days selected.'; return; }
+    for (let d = new Date(from + 'T00:00:00'); ymdD(d) <= to; d.setDate(d.getDate() + 1)) if (markable(ymdD(d))) dates.push(ymdD(d));
+    if (!dates.length) { $('#lf-err').textContent = 'Those days are all Sundays or public holidays, so there is nothing to record.'; return; }
     if (dates.length > 400) { $('#lf-err').textContent = 'Please choose a shorter range.'; return; }
     const who = val('lf-p'), kind = val('lf-t'), note = val('lf-n');
     closeModal();
-    if (await setLeave(who, dates, kind, note)) toast(`Saved ${dates.length} day${dates.length > 1 ? 's' : ''}`);
+    if (await setLeave(who, dates, kind, note)) toast(`Saved ${dates.length} day${dates.length > 1 ? 's' : ''} (Sundays and public holidays skipped)`);
   }
 });
-const ymdD = (d) => ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
 
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
@@ -491,22 +609,34 @@ document.addEventListener('click', async (e) => {
   if (a === 'tab') { tab = el.dataset.t; return render(); }
   if (a === 'add-leave') return addLeaveModal();
   if (a === 'close') return closeModal();
+  if (a === 'pw') return passwordModal(false);
   if (a === 'export') return exportCsv();
   if (a === 'admin') { view = 'admin'; return render(); }
   if (a === 'admin-tab') { adminTab = el.dataset.t; return render(); }
-  if (a === 'p-add') {
-    const r = await run(() => api('people.add', { name: val('np-name'), dept: val('np-dept'), email: val('np-email') }));
-    if (r) { await load(); render(); toast(`Added ${r.added}`); } return;
+  if (a === 'gen-pw') { $('#nu-pw').value = genPassword(); return; }
+  if (a === 'gen-pw2') { $('#rs-pw').value = genPassword(); return; }
+  if (a === 'copy-cred') { try { await navigator.clipboard.writeText($('#cred').textContent); toast('Copied'); } catch { toast('Select the text and copy it manually', true); } return; }
+  if (a === 'u-add') {
+    const name = val('nu-name'), email = val('nu-email'), pw = val('nu-pw');
+    const r = await admin('users.add', { name, email, role: val('nu-role'), dept: val('nu-dept'), password: pw });
+    if (r) credentialsModal(name, email.trim().toLowerCase(), pw, false);
+    return;
   }
-  if (a === 'p-move') return admin('people.update', { id: el.dataset.id, move: el.dataset.dir });
-  if (a === 'p-del') { if (confirm('Remove this person and all of their recorded leave?')) admin('people.remove', { id: el.dataset.id }, 'Removed'); return; }
+  if (a === 'u-move') return admin('users.update', { id: el.dataset.id, move: el.dataset.dir });
+  if (a === 'u-reset') return resetModal(el.dataset.id);
+  if (a === 'u-del') { if (confirm('Remove this person and all of their recorded leave?')) admin('users.remove', { id: el.dataset.id }, 'Removed'); return; }
   if (a === 'd-add') return admin('depts.save', { name: val('nd-name') }, 'Department added');
   if (a === 'd-del') { if (confirm('Remove this department?')) admin('depts.remove', { id: el.dataset.id }, 'Removed'); return; }
   if (a === 't-add') return admin('types.save', { name: val('nt-name'), code: val('nt-code'), color: val('nt-color') }, 'Leave type added');
   if (a === 't-del') { if (confirm('Remove this leave type? Any days already marked with it will be cleared.')) admin('types.remove', { id: el.dataset.id }, 'Removed'); return; }
-  if (a === 'a-add') return admin('admins.add', { email: val('na-email') }, 'Admin added');
-  if (a === 'a-del') { if (confirm('Remove this admin?')) admin('admins.remove', { email: el.dataset.e }, 'Removed'); return; }
-  if (a === 's-save') return admin('settings.save', { editMode: val('s-edit'), start: val('s-start'), end: val('s-end'), clash: val('s-clash') }, 'Settings saved');
+  if (a === 'h-add') return admin('holidays.save', { date: val('nh-date'), name: val('nh-name') }, 'Holiday added');
+  if (a === 'h-del') { if (confirm('Remove this public holiday? Leave can then be recorded on that day again.')) admin('holidays.remove', { date: el.dataset.date }, 'Removed'); return; }
+  if (a === 'h-year') {
+    const r = await admin('holidays.year', { year: val('hy-year') });
+    if (r) toast(r.added ? `Added ${r.added} holidays${r.eidKnown ? '' : '. Add Idd-ul-Fitr and Idd-ul-Azha once the gazette notice is out'}` : 'Nothing to add: those holidays are already there');
+    return;
+  }
+  if (a === 's-save') return admin('settings.save', { start: val('s-start'), end: val('s-end'), clash: val('s-clash'), satWeight: val('s-sat') }, 'Settings saved');
 });
 
 document.addEventListener('change', async (e) => {
@@ -514,16 +644,19 @@ document.addEventListener('change', async (e) => {
   if (!el) return;
   const c = el.dataset.chg, row = el.closest('[data-row]');
   if (c === 'period') { sumPeriod = el.value; return render(); }
-  if (c === 'p-upd') return admin('people.update', { id: row.dataset.id, [el.dataset.f]: el.value }, 'Saved');
+  if (c === 'u-upd') return admin('users.update', { id: row.dataset.id, [el.dataset.f]: el.value }, 'Saved');
   if (c === 'd-upd') return admin('depts.save', { id: row.dataset.id, name: el.value }, 'Saved');
   if (c === 't-upd') {
     const [color, name, code] = row.querySelectorAll('input');
     return admin('types.save', { id: row.dataset.id, name: name.value, code: code.value, color: color.value }, 'Saved');
   }
+  if (c === 'h-upd') {
+    const [date, name] = row.querySelectorAll('input');
+    return admin('holidays.save', { was: row.dataset.date, date: date.value, name: name.value }, 'Saved');
+  }
 });
 
 /* ----- painting on the grid ----- */
-function cellInfo(el) { return el && { p: el.dataset.p, d: el.dataset.d, el }; }
 function previewCell(el, mode) {
   if (mode === 'paint') { const t = typeById(brush); el.style.background = t.color; el.textContent = t.code; el.classList.add('has'); }
   else { el.style.background = ''; el.textContent = ''; el.classList.remove('has'); }
@@ -548,7 +681,7 @@ document.addEventListener('pointerover', (e) => {
   const el = e.target.closest('.cell.edit');
   if (el) addToStroke(el);
 });
-document.addEventListener('pointerup', async () => {
+document.addEventListener('pointerup', () => {
   if (!stroke) return;
   const { mode, cells } = stroke; stroke = null;
   const byPerson = {};
@@ -556,7 +689,7 @@ document.addEventListener('pointerup', async () => {
   for (const [pid, dates] of Object.entries(byPerson)) applyLocal(pid, dates, mode === 'paint' ? brush : null);
   render();
   for (const [pid, dates] of Object.entries(byPerson)) {
-    api('leave.set', { personId: pid, dates, type: mode === 'paint' ? brush : null }).catch(async (err) => { toast(err.message, true); await load(); render(); });
+    api('leave.set', { userId: pid, dates, type: mode === 'paint' ? brush : null }).catch(async (err) => { toast(err.message, true); await load(); render(); });
   }
 });
 document.addEventListener('pointercancel', () => { if (stroke) { stroke = null; render(); } });
@@ -566,13 +699,12 @@ document.addEventListener('dragstart', (e) => { if (e.target.closest('.grid')) e
 function exportCsv() {
   const ppl = deptPeople(deptId), d = S.depts.find((x) => x.id === deptId);
   const q = (s) => '"' + String(s ?? '').replace(/"/g, '""') + '"';
-  const rows = [['Person', 'Department', 'Date', 'Day', 'Leave type', 'Note']];
+  const rows = [['Person', 'Department', 'Date', 'Day', 'Leave type', 'Counts as (days)', 'Note']];
   for (const p of ppl) {
     const mine = Object.entries(S.leave).filter(([k]) => k.startsWith(p.id + '|')).map(([k, e]) => [k.split('|')[1], e]).sort();
     for (const [date, e] of mine) {
       const t = typeById(e.t); if (!t) continue;
-      const [y, m, dd] = date.split('-').map(Number);
-      rows.push([p.name, d.name, date, WDL[dow(y, m, dd)], t.name, e.n || '']);
+      rows.push([p.name, d.name, date, WDL[dowOf(date)], t.name, weight(date), e.n || '']);
     }
   }
   const blob = new Blob(['﻿' + rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' });
@@ -589,10 +721,9 @@ function exportCsv() {
     try { await load(); view = 'depts'; } catch { view = 'login'; }
   }
   render();
-  // keep the team in sync
   setInterval(async () => {
     if (!S || document.hidden || stroke || $('#modal') || !['depts', 'dept'].includes(view)) return;
-    try { const prev = JSON.stringify(S.leave); await load(); if (JSON.stringify(S.leave) !== prev && !stroke && !$('#modal')) render(); } catch {}
+    try { const prev = JSON.stringify([S.leave, S.holidays, S.users]); await load(); if (JSON.stringify([S.leave, S.holidays, S.users]) !== prev && !stroke && !$('#modal')) render(); } catch {}
   }, 30000);
 })();
 </script>

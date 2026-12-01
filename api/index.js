@@ -1,29 +1,20 @@
 // Soroi Leave Planner - single serverless endpoint.
-// POST /api  { action: "...", ...params }
+// POST /api  { action: "...", ...params }   (Authorization: Bearer <token> after login)
 // Storage: Upstash Redis (REST). Falls back to in-memory storage for local testing only.
 
 const crypto = require('crypto');
 
 /* ---------- configuration ---------- */
 const norm = (s) => String(s || '').trim().toLowerCase();
-const DEFAULT_ADMINS = [
-  'michela@soroi.com',
-  'leah@soroi.com',
-  'sonam@soroi.com',
-  'william@soroi.com',
-  'khensa@soroi.com',
-];
-const BUILTIN_ADMINS = (process.env.ADMIN_EMAILS ? process.env.ADMIN_EMAILS.split(',') : DEFAULT_ADMINS)
-  .map(norm)
-  .filter(Boolean);
-const ALLOWED_DOMAIN = norm(process.env.ALLOWED_DOMAIN === undefined ? 'soroi.com' : process.env.ALLOWED_DOMAIN);
-const APP_PIN = (process.env.APP_PIN || '').trim();
+const OWNER_EMAIL = norm(process.env.OWNER_EMAIL || 'michela@soroi.com'); // the only built-in admin
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';                  // optional: password for the owner account
 
 const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
 const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
 const SECRET = process.env.SESSION_SECRET || REDIS_TOKEN || 'local-dev-secret';
 const P = 'soroi:';
 
+const ROLES = ['admin', 'user', 'viewer'];
 const DEFAULT_DEPTS = [
   { id: 'reservations', name: 'Reservations', order: 1 },
   { id: 'sales-marketing', name: 'Sales & Marketing', order: 2 },
@@ -35,7 +26,53 @@ const DEFAULT_TYPES = [
   { id: 'tradeshow', name: 'Trade show', code: 'T', color: '#E0A030', order: 4 },
   { id: 'event', name: 'Work event', code: 'E', color: '#8E5BB5', order: 5 },
 ];
-const DEFAULT_SETTINGS = { editMode: 'anyone', start: '2026-12', end: '2027-12', clash: 3 };
+// satWeight: how much a leave day on a Saturday counts (Sundays and public holidays never count).
+const DEFAULT_SETTINGS = { start: '2026-12', end: '2027-12', clash: 3, satWeight: 0 };
+
+/* ---------- Kenya public holidays ---------- */
+// Moon-dependent dates (confirmed by gazette notice each year). Edit them in Admin -> Holidays if the gazette differs.
+const EID = {
+  2026: { fitr: '2026-03-20', adha: '2026-05-27' },
+  2027: { fitr: '2027-03-10', adha: '2027-05-17' },
+};
+const addDays = (s, n) => new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const weekday = (s) => new Date(s + 'T00:00:00Z').getUTCDay(); // 0 = Sunday
+function easterSunday(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+/** Kenya's gazetted holidays for a year. A holiday that falls on a Sunday moves to the following Monday. */
+function kenyaHolidays(y) {
+  const base = [
+    [`${y}-01-01`, "New Year's Day"],
+    [addDays(easterSunday(y), -2), 'Good Friday'],
+    [addDays(easterSunday(y), 1), 'Easter Monday'],
+    [`${y}-05-01`, 'Labour Day'],
+    [`${y}-06-01`, 'Madaraka Day'],
+    [`${y}-10-10`, 'Mazingira Day'],
+    [`${y}-10-20`, 'Mashujaa Day'],
+    [`${y}-12-12`, 'Jamhuri Day'],
+    [`${y}-12-25`, 'Christmas Day'],
+    [`${y}-12-26`, 'Boxing Day'],
+  ];
+  const prov = new Set();
+  if (EID[y]) {
+    base.push([EID[y].fitr, 'Idd-ul-Fitr'], [EID[y].adha, 'Idd-ul-Azha']);
+    prov.add(EID[y].fitr).add(EID[y].adha);
+  }
+  const out = {};
+  for (const [d, n] of base) out[d] = { n, ...(prov.has(d) ? { p: 1 } : {}) };
+  for (const [d, n] of base) {
+    if (weekday(d) !== 0) continue;
+    let m = addDays(d, 1);
+    while (out[m]) m = addDays(m, 1);
+    out[m] = { n: n + ' (observed)', ...(prov.has(d) ? { p: 1 } : {}) };
+  }
+  return out;
+}
 
 /* ---------- storage ---------- */
 const mem = {};
@@ -68,7 +105,6 @@ const db = {
       for (const [k, v] of entries) mem[key][k] = String(v);
       return;
     }
-    // chunk to keep requests small
     for (let i = 0; i < entries.length; i += 500) {
       const args = [];
       for (const [k, v] of entries.slice(i, i + 500)) args.push(k, String(v));
@@ -99,29 +135,52 @@ const byOrder = (a, b) => (a.order || 0) - (b.order || 0) || String(a.name).loca
 const uid = () => crypto.randomBytes(4).toString('hex');
 
 async function ensureSeed() {
-  if (!(await db.setnx('seeded', '1'))) return;
-  await db.hset('depts', Object.fromEntries(DEFAULT_DEPTS.map((d) => [d.id, JSON.stringify(d)])));
-  await db.hset('types', Object.fromEntries(DEFAULT_TYPES.map((t) => [t.id, JSON.stringify(t)])));
-  await db.hset('settings', Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => [k, JSON.stringify(v)])));
+  if (await db.setnx('seeded', '1')) {
+    await db.hset('depts', Object.fromEntries(DEFAULT_DEPTS.map((d) => [d.id, JSON.stringify(d)])));
+    await db.hset('types', Object.fromEntries(DEFAULT_TYPES.map((t) => [t.id, JSON.stringify(t)])));
+    await db.hset('settings', Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => [k, JSON.stringify(v)])));
+  }
+  if (await db.setnx('holidays-seeded', '1')) {
+    const all = {};
+    for (const y of [2026, 2027, 2028]) for (const [d, h] of Object.entries(kenyaHolidays(y))) all[d] = JSON.stringify(h);
+    await db.hset('holidays', all);
+  }
 }
-
 async function getSettings() {
   const raw = await db.hgetall('settings');
   const s = { ...DEFAULT_SETTINGS };
   for (const [k, v] of Object.entries(raw)) s[k] = JSON.parse(v);
   return s;
 }
-async function getAdmins() {
-  const extra = Object.keys(await db.hgetall('admins'));
-  return [...new Set([...BUILTIN_ADMINS, ...extra])];
+async function getHolidays() {
+  const raw = await db.hgetall('holidays');
+  const o = {};
+  for (const [d, v] of Object.entries(raw)) o[d] = JSON.parse(v);
+  return o;
+}
+async function getUsers() {
+  return parse(await db.hgetall('users'));
 }
 
-/* ---------- auth ---------- */
+/* ---------- passwords and sessions ---------- */
+const hashPw = (pw, salt) => crypto.scryptSync(String(pw), salt, 32).toString('hex');
+function makePw(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return { salt, hash: hashPw(pw, salt) };
+}
+function checkPw(user, pw) {
+  if (!user || !user.hash) return false;
+  const a = Buffer.from(hashPw(pw, user.salt), 'hex'), b = Buffer.from(user.hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function sameSecret(a, b) {
+  const x = crypto.createHash('sha256').update(String(a)).digest(), y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
 const b64 = (b) => Buffer.from(b).toString('base64url');
-function sign(email) {
-  const payload = b64(JSON.stringify({ e: email, x: Date.now() + 1000 * 60 * 60 * 24 * 60 }));
-  const sig = crypto.createHmac('sha256', SECRET).update(payload).digest('base64url');
-  return payload + '.' + sig;
+function sign(user) {
+  const payload = b64(JSON.stringify({ u: user.id, v: String(user.hash).slice(0, 10), x: Date.now() + 1000 * 60 * 60 * 24 * 30 }));
+  return payload + '.' + crypto.createHmac('sha256', SECRET).update(payload).digest('base64url');
 }
 function verify(token) {
   try {
@@ -129,7 +188,7 @@ function verify(token) {
     const good = crypto.createHmac('sha256', SECRET).update(payload).digest('base64url');
     if (sig.length !== good.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return null;
     const p = JSON.parse(Buffer.from(payload, 'base64url').toString());
-    return p.x > Date.now() ? p.e : null;
+    return p.x > Date.now() ? p : null;
   } catch {
     return null;
   }
@@ -145,131 +204,205 @@ class HttpError extends Error {
 const fail = (status, msg) => {
   throw new HttpError(status, msg);
 };
-const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
 const isMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const isColor = (s) => /^#[0-9a-fA-F]{6}$/.test(s);
+const isEmail = (s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s);
 const clean = (s, max = 60) => String(s || '').trim().replace(/\s+/g, ' ').slice(0, max);
+const adminOnly = (me) => {
+  if (me.role !== 'admin') fail(403, 'Only admins can do that.');
+};
+function checkNewPassword(pw) {
+  pw = String(pw || '');
+  if (pw.length < 8) fail(400, 'Passwords need at least 8 characters.');
+  if (pw.length > 100) fail(400, 'That password is too long.');
+  return pw;
+}
+/** Sundays and public holidays can never hold leave. */
+const markable = (date, holidays) => weekday(date) !== 0 && !holidays[date];
 
-async function whoAmI(email) {
-  const people = parse(await db.hgetall('people'));
-  const admins = await getAdmins();
-  const person = people.find((p) => norm(p.email) === email);
-  const isAdmin = admins.includes(email);
-  const name = person ? person.name : email.split('@')[0].replace(/^./, (c) => c.toUpperCase());
-  return { email, name, isAdmin, personId: person ? person.id : null };
+const publicUser = (u, isAdmin) => ({
+  id: u.id, name: u.name, role: u.role, dept: u.dept || '', order: u.order || 0,
+  ...(isAdmin ? { email: u.email, mustChange: !!u.mustChange, owner: u.email === OWNER_EMAIL } : {}),
+});
+const meOf = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, dept: u.dept || '', mustChange: !!u.mustChange, owner: u.email === OWNER_EMAIL });
+
+async function createOwner(password) {
+  const id = uid();
+  const user = { id, email: OWNER_EMAIL, name: OWNER_EMAIL.split('@')[0].replace(/^./, (c) => c.toUpperCase()), role: 'admin', dept: '', order: 0, ...makePw(password) };
+  await db.hset('users', { [id]: JSON.stringify(user) });
+  return user;
+}
+
+/* ---------- login throttling ---------- */
+async function throttleCheck(email) {
+  const raw = (await db.hgetall('loginfail'))[email];
+  if (!raw) return;
+  const f = JSON.parse(raw);
+  if (f.n >= 8 && Date.now() - f.t < 15 * 60 * 1000) fail(429, 'Too many failed attempts. Please wait 15 minutes and try again.');
+}
+async function throttleFail(email) {
+  const raw = (await db.hgetall('loginfail'))[email];
+  const f = raw ? JSON.parse(raw) : { n: 0, t: 0 };
+  const n = Date.now() - f.t < 15 * 60 * 1000 ? f.n + 1 : 1;
+  await db.hset('loginfail', { [email]: JSON.stringify({ n, t: Date.now() }) });
 }
 
 /* ---------- actions ---------- */
 const actions = {
   async config() {
-    return { pinRequired: !!APP_PIN, domain: ALLOWED_DOMAIN, persistent: !!REDIS_URL };
+    const users = await getUsers();
+    return { needsSetup: !users.length && !ADMIN_PASSWORD, owner: OWNER_EMAIL, persistent: !!REDIS_URL };
   },
 
-  async login({ email, pin }) {
+  // First-run only: the owner picks their password when ADMIN_PASSWORD has not been set in Vercel.
+  async setup({ password }) {
+    if ((await getUsers()).length || ADMIN_PASSWORD) fail(400, 'Setup has already been done.');
+    const user = await createOwner(checkNewPassword(password));
+    return { token: sign(user), me: meOf(user) };
+  },
+
+  async login({ email, password }) {
     email = norm(email);
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail(400, 'Please enter a valid email address.');
-    if (APP_PIN && String(pin || '').trim() !== APP_PIN) fail(401, 'That team PIN is not correct.');
-    const admins = await getAdmins();
-    const people = parse(await db.hgetall('people'));
-    const known = admins.includes(email) || people.some((p) => norm(p.email) === email);
-    if (!known && ALLOWED_DOMAIN && !email.endsWith('@' + ALLOWED_DOMAIN))
-      fail(403, `Please sign in with your @${ALLOWED_DOMAIN} email address.`);
-    return { token: sign(email), me: await whoAmI(email) };
+    password = String(password || '');
+    if (!isEmail(email) || !password) fail(400, 'Enter your email and password.');
+    await throttleCheck(email);
+    const users = await getUsers();
+    let user = users.find((u) => u.email === email);
+    const ownerEnvOk = email === OWNER_EMAIL && ADMIN_PASSWORD && sameSecret(password, ADMIN_PASSWORD);
+    if (!user && ownerEnvOk) user = await createOwner(password); // first login of the owner
+    let ok = user && (checkPw(user, password) || (ownerEnvOk && user.email === OWNER_EMAIL));
+    if (!ok) {
+      await throttleFail(email);
+      fail(401, 'Incorrect email or password.');
+    }
+    await db.hdel('loginfail', [email]);
+    return { token: sign(user), me: meOf(user) };
+  },
+
+  async 'password.change'({ current, next }, me, user) {
+    if (!checkPw(user, current)) fail(401, 'Your current password is not correct.');
+    next = checkNewPassword(next);
+    if (next === String(current)) fail(400, 'Choose a different password from the current one.');
+    const updated = { ...user, ...makePw(next), mustChange: false };
+    await db.hset('users', { [user.id]: JSON.stringify(updated) });
+    return { token: sign(updated) };
   },
 
   async state(_p, me) {
     await ensureSeed();
-    const [depts, people, types, leave, settings, admins] = await Promise.all([
-      db.hgetall('depts'),
-      db.hgetall('people'),
-      db.hgetall('types'),
-      db.hgetall('leave'),
-      getSettings(),
-      getAdmins(),
+    const [depts, users, types, leave, settings, holidays] = await Promise.all([
+      db.hgetall('depts'), getUsers(), db.hgetall('types'), db.hgetall('leave'), getSettings(), getHolidays(),
     ]);
     const leaveOut = {};
     for (const [k, v] of Object.entries(leave)) leaveOut[k] = JSON.parse(v);
+    const isAdmin = me.role === 'admin';
     return {
       me,
       depts: parse(depts).sort(byOrder),
-      people: parse(people).sort(byOrder),
+      users: users.map((u) => publicUser(u, isAdmin)).sort(byOrder),
       types: parse(types).sort(byOrder),
       leave: leaveOut,
+      holidays,
       settings,
-      admins: me.isAdmin ? admins.map((e) => ({ email: e, builtin: BUILTIN_ADMINS.includes(e) })) : [],
       persistent: !!REDIS_URL,
     };
   },
 
-  /* leave entries: set (type) or clear (type = null) a list of dates for a person */
-  async 'leave.set'({ personId, dates, type, note }, me) {
-    const people = await db.hgetall('people');
-    if (!people[personId]) fail(404, 'Person not found.');
-    const person = JSON.parse(people[personId]);
-    const settings = await getSettings();
-    if (!me.isAdmin && settings.editMode === 'own' && norm(person.email) !== me.email)
-      fail(403, 'You can only edit your own leave.');
-    if (!Array.isArray(dates) || !dates.length || dates.length > 400 || !dates.every(isDate))
-      fail(400, 'Invalid dates.');
+  /* Record or clear leave. Sundays and public holidays are skipped automatically. */
+  async 'leave.set'({ userId, dates, type, note }, me) {
+    const users = await db.hgetall('users');
+    if (!users[userId]) fail(404, 'Person not found.');
+    if (me.role === 'viewer') fail(403, 'Your account is view-only.');
+    if (me.role !== 'admin' && userId !== me.id) fail(403, 'You can only edit your own leave.');
+    if (!Array.isArray(dates) || !dates.length || dates.length > 400 || !dates.every(isDate)) fail(400, 'Invalid dates.');
+    let saved = dates.length, skipped = 0;
     if (type) {
       const types = await db.hgetall('types');
       if (!types[type]) fail(400, 'Unknown leave type.');
+      const holidays = await getHolidays();
+      const ok = dates.filter((d) => markable(d, holidays));
+      skipped = dates.length - ok.length;
+      saved = ok.length;
+      if (!ok.length) fail(400, 'Those days are Sundays or public holidays, so nothing was recorded.');
       const val = JSON.stringify({ t: type, n: clean(note, 140), by: me.email });
-      await db.hset('leave', Object.fromEntries(dates.map((d) => [personId + '|' + d, val])));
+      await db.hset('leave', Object.fromEntries(ok.map((d) => [userId + '|' + d, val])));
     } else {
-      await db.hdel('leave', dates.map((d) => personId + '|' + d));
+      await db.hdel('leave', dates.map((d) => userId + '|' + d));
     }
-    return { ok: true };
+    return { ok: true, saved, skipped };
   },
 
   /* ----- admin only below ----- */
-  async 'people.add'({ name, dept, email }, me) {
+  async 'users.add'({ name, email, role, dept, password }, me) {
     adminOnly(me);
+    name = clean(name);
+    email = norm(email);
+    if (!name) fail(400, 'Enter a name.');
+    if (!isEmail(email)) fail(400, 'Enter a valid email address.');
+    if (!ROLES.includes(role)) fail(400, 'Choose a role.');
     const depts = await db.hgetall('depts');
-    if (!depts[dept]) fail(400, 'Choose a department.');
-    const names = String(name || '').split('\n').map((n) => clean(n)).filter(Boolean);
-    if (!names.length) fail(400, 'Enter a name.');
-    const existing = parse(await db.hgetall('people'));
-    let order = existing.reduce((m, p) => Math.max(m, p.order || 0), 0);
-    const add = {};
-    for (const n of names) {
-      const id = uid();
-      add[id] = JSON.stringify({ id, name: n, dept, email: names.length === 1 ? norm(email) : '', order: ++order });
-    }
-    await db.hset('people', add);
-    return { ok: true, added: names.length };
+    dept = dept || '';
+    if (dept && !depts[dept]) fail(400, 'Unknown department.');
+    if (role !== 'admin' && !dept) fail(400, 'Choose a department for this person.');
+    password = checkNewPassword(password);
+    const users = await getUsers();
+    if (users.some((u) => u.email === email)) fail(400, 'Someone with that email already exists.');
+    const id = uid();
+    const order = users.reduce((m, u) => Math.max(m, u.order || 0), 0) + 1;
+    const user = { id, email, name, role: email === OWNER_EMAIL ? 'admin' : role, dept, order, mustChange: true, ...makePw(password) };
+    await db.hset('users', { [id]: JSON.stringify(user) });
+    return { ok: true };
   },
-  async 'people.update'({ id, name, dept, email, move }, me) {
+  async 'users.update'({ id, name, email, role, dept, password, move }, me) {
     adminOnly(me);
-    const all = await db.hgetall('people');
+    const all = await db.hgetall('users');
     if (!all[id]) fail(404, 'Person not found.');
-    const p = JSON.parse(all[id]);
+    const u = JSON.parse(all[id]);
     if (move === 'up' || move === 'down') {
-      const mates = parse(all).filter((x) => x.dept === p.dept).sort(byOrder);
-      const i = mates.findIndex((x) => x.id === id);
-      const j = move === 'up' ? i - 1 : i + 1;
+      const mates = parse(all).filter((x) => (x.dept || '') === (u.dept || '')).sort(byOrder);
+      const i = mates.findIndex((x) => x.id === id), j = move === 'up' ? i - 1 : i + 1;
       if (j >= 0 && j < mates.length) {
         const a = mates[i], b = mates[j];
-        const oa = a.order, ob = b.order;
-        // ensure distinct order values
-        const [na, nb] = oa === ob ? [oa + (move === 'up' ? -0.5 : 0.5), ob] : [ob, oa];
-        await db.hset('people', { [a.id]: JSON.stringify({ ...a, order: na }), [b.id]: JSON.stringify({ ...b, order: nb }) });
+        const [na, nb] = a.order === b.order ? [a.order + (move === 'up' ? -0.5 : 0.5), b.order] : [b.order, a.order];
+        await db.hset('users', { [a.id]: JSON.stringify({ ...a, order: na }), [b.id]: JSON.stringify({ ...b, order: nb }) });
       }
       return { ok: true };
     }
-    if (name !== undefined) p.name = clean(name) || p.name;
-    if (email !== undefined) p.email = norm(email);
-    if (dept !== undefined) {
-      const depts = await db.hgetall('depts');
-      if (!depts[dept]) fail(400, 'Unknown department.');
-      p.dept = dept;
+    const isOwner = u.email === OWNER_EMAIL;
+    if (name !== undefined) u.name = clean(name) || u.name;
+    if (email !== undefined) {
+      const e = norm(email);
+      if (!isEmail(e)) fail(400, 'Enter a valid email address.');
+      if (isOwner && e !== u.email) fail(400, 'The owner’s email cannot be changed here.');
+      if (Object.values(all).some((v) => JSON.parse(v).email === e && JSON.parse(v).id !== id)) fail(400, 'Someone with that email already exists.');
+      u.email = e;
     }
-    await db.hset('people', { [id]: JSON.stringify(p) });
+    if (role !== undefined) {
+      if (!ROLES.includes(role)) fail(400, 'Unknown role.');
+      if (isOwner && role !== 'admin') fail(400, 'The owner must stay an admin.');
+      if (id === me.id && role !== 'admin') fail(400, 'You cannot remove your own admin role.');
+      u.role = role;
+    }
+    if (dept !== undefined) {
+      if (dept && !(await db.hgetall('depts'))[dept]) fail(400, 'Unknown department.');
+      u.dept = dept || '';
+    }
+    if (u.role !== 'admin' && !u.dept) fail(400, 'Choose a department for this person.');
+    if (password !== undefined && password !== '') {
+      Object.assign(u, makePw(checkNewPassword(password)));
+      u.mustChange = id !== me.id;
+    }
+    await db.hset('users', { [id]: JSON.stringify(u) });
     return { ok: true };
   },
-  async 'people.remove'({ id }, me) {
+  async 'users.remove'({ id }, me) {
     adminOnly(me);
-    await db.hdel('people', [id]);
+    const all = await db.hgetall('users');
+    if (!all[id]) fail(404, 'Person not found.');
+    if (JSON.parse(all[id]).email === OWNER_EMAIL) fail(400, 'The owner account cannot be removed.');
+    if (id === me.id) fail(400, 'You cannot remove yourself.');
+    await db.hdel('users', [id]);
     const leave = await db.hgetall('leave');
     await db.hdel('leave', Object.keys(leave).filter((k) => k.startsWith(id + '|')));
     return { ok: true };
@@ -291,8 +424,7 @@ const actions = {
   },
   async 'depts.remove'({ id }, me) {
     adminOnly(me);
-    const people = parse(await db.hgetall('people'));
-    if (people.some((p) => p.dept === id)) fail(400, 'Move or remove the people in this department first.');
+    if ((await getUsers()).some((u) => u.dept === id)) fail(400, 'Move or remove the people in this department first.');
     await db.hdel('depts', [id]);
     return { ok: true };
   },
@@ -322,27 +454,38 @@ const actions = {
     return { ok: true, removedEntries: used.length };
   },
 
-  async 'admins.add'({ email }, me) {
+  /* public holidays */
+  async 'holidays.save'({ date, name, was }, me) {
     adminOnly(me);
-    email = norm(email);
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail(400, 'Enter a valid email.');
-    await db.hset('admins', { [email]: '1' });
+    name = clean(name, 60);
+    if (!isDate(date)) fail(400, 'Choose a date.');
+    if (!name) fail(400, 'Enter the holiday name.');
+    if (was && was !== date) await db.hdel('holidays', [was]);
+    await db.hset('holidays', { [date]: JSON.stringify({ n: name }) });
+    // leave already recorded on a day that is now a holiday no longer counts, so clear it
+    const leave = await db.hgetall('leave');
+    await db.hdel('leave', Object.keys(leave).filter((k) => k.endsWith('|' + date)));
     return { ok: true };
   },
-  async 'admins.remove'({ email }, me) {
+  async 'holidays.remove'({ date }, me) {
     adminOnly(me);
-    email = norm(email);
-    if (BUILTIN_ADMINS.includes(email)) fail(400, 'Built-in admins can only be changed in the Vercel environment settings.');
-    if (email === me.email) fail(400, 'You cannot remove yourself.');
-    await db.hdel('admins', [email]);
+    await db.hdel('holidays', [date]);
     return { ok: true };
+  },
+  async 'holidays.year'({ year }, me) {
+    adminOnly(me);
+    year = parseInt(year, 10);
+    if (!(year >= 2024 && year <= 2040)) fail(400, 'Enter a year between 2024 and 2040.');
+    const have = await getHolidays();
+    const add = {};
+    for (const [d, h] of Object.entries(kenyaHolidays(year))) if (!have[d]) add[d] = JSON.stringify(h);
+    await db.hset('holidays', add);
+    return { ok: true, added: Object.keys(add).length, eidKnown: !!EID[year] };
   },
 
   async 'settings.save'(p, me) {
     adminOnly(me);
-    const cur = await getSettings();
-    const next = { ...cur };
-    if (p.editMode === 'anyone' || p.editMode === 'own') next.editMode = p.editMode;
+    const next = { ...(await getSettings()) };
     if (p.start !== undefined) {
       if (!isMonth(p.start)) fail(400, 'Invalid start month.');
       next.start = p.start;
@@ -355,14 +498,16 @@ const actions = {
     const months = (+next.end.slice(0, 4) - +next.start.slice(0, 4)) * 12 + (+next.end.slice(5) - +next.start.slice(5)) + 1;
     if (months > 60) fail(400, 'The calendar can cover at most 60 months.');
     if (p.clash !== undefined) next.clash = Math.max(0, Math.min(50, parseInt(p.clash, 10) || 0));
+    if (p.satWeight !== undefined) {
+      const w = Number(p.satWeight);
+      if (![0, 0.5, 1].includes(w)) fail(400, 'Saturday must count as 0, 0.5 or 1 day.');
+      next.satWeight = w;
+    }
     await db.hset('settings', Object.fromEntries(Object.entries(next).map(([k, v]) => [k, JSON.stringify(v)])));
     return { ok: true };
   },
 };
-const PUBLIC = new Set(['config', 'login']);
-function adminOnly(me) {
-  if (!me.isAdmin) fail(403, 'Only admins can do that.');
-}
+const PUBLIC = new Set(['config', 'login', 'setup']);
 
 /* ---------- entry point ---------- */
 module.exports = async (req, res) => {
@@ -379,14 +524,16 @@ module.exports = async (req, res) => {
     body = body || {};
     const fn = actions[body.action];
     if (!fn) return send(400, { error: 'Unknown action' });
-    let me = null;
+    let me = null, user = null;
     if (!PUBLIC.has(body.action)) {
-      const auth = String(req.headers.authorization || '').replace(/^Bearer /, '');
-      const email = verify(auth);
-      if (!email) return send(401, { error: 'Please sign in again.' });
-      me = await whoAmI(email);
+      const tok = verify(String(req.headers.authorization || '').replace(/^Bearer /, ''));
+      const raw = tok && (await db.hgetall('users'))[tok.u];
+      user = raw && JSON.parse(raw);
+      if (!user || String(user.hash).slice(0, 10) !== tok.v) return send(401, { error: 'Please sign in again.' });
+      if (user.email === OWNER_EMAIL) user.role = 'admin';
+      me = meOf(user);
     }
-    return send(200, await fn(body, me));
+    return send(200, await fn(body, me, user));
   } catch (e) {
     if (e instanceof HttpError) return send(e.status, { error: e.message });
     console.error(e);
