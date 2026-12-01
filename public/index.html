@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soroi Leave Planner</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23C9745D'/%3E%3Cpath d='M8 12h16M11 8v4M21 8v4M8 12v12h16V12' stroke='%23fff' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#FAF6F1; --card:#FFFFFF; --ink:#2A2421; --muted:#7A6E66; --line:#E6DCD2; --line2:#F0E8DF;
+  --brand:#C9745D; --brand-d:#A85A45; --brand-l:#F6E3DA; --wkend:#F7EBDD; --today:#2A2421; --clash:#FBE3D3;
+  --radius:12px; --shadow:0 1px 2px rgba(60,40,30,.06),0 4px 16px rgba(60,40,30,.06);
+  font-family: ui-sans-serif,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{min-height:100vh;font-size:15px;line-height:1.45}
+h1,h2,h3{font-family:Georgia,"Iowan Old Style","Times New Roman",serif;font-weight:600;margin:0;letter-spacing:-.01em}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--brand-d)}
+.wrap{max-width:1280px;margin:0 auto;padding:0 16px}
+
+/* header */
+.top{background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+.top .wrap{display:flex;align-items:center;gap:12px;height:58px}
+.brand{display:flex;align-items:center;gap:10px;font-family:Georgia,serif;font-size:18px;font-weight:600;cursor:pointer;background:none;border:0;padding:0}
+.logo{width:28px;height:28px;border-radius:7px;background:var(--brand);display:grid;place-items:center}
+.spacer{flex:1}
+.who{font-size:13px;color:var(--muted);text-align:right;line-height:1.2}
+.badge{display:inline-block;background:var(--brand-l);color:var(--brand-d);font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;margin-left:6px}
+.btn{white-space:nowrap;border:1px solid var(--line);background:var(--card);padding:7px 13px;border-radius:9px;font-weight:500;transition:background .12s,border-color .12s}
+.btn:hover{background:var(--line2)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.primary:hover{background:var(--brand-d)}
+.btn.danger{color:#B3392F}
+.btn.sm{padding:4px 9px;font-size:13px}
+.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.cell:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+main{padding:24px 0 60px}
+
+/* forms */
+label.f{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:12px}
+label.f>input,label.f>select,label.f>textarea{display:block;width:100%;margin-top:4px;font-weight:400;color:var(--ink)}
+input,select,textarea{border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 10px}
+input[type=color]{padding:2px;width:42px;height:34px}
+input[type=checkbox],input[type=radio]{width:auto}
+
+/* login */
+.login{max-width:400px;margin:9vh auto 0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:32px;box-shadow:var(--shadow)}
+.login h1{font-size:26px;margin:14px 0 4px}
+.login p{color:var(--muted);margin:0 0 22px}
+.err{color:#B3392F;font-size:13px;min-height:18px;margin:4px 0 8px}
+
+/* department cards */
+.hello h1{font-size:30px}
+.hello p{color:var(--muted);margin:6px 0 24px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.dcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;text-align:left;box-shadow:var(--shadow);transition:transform .12s,border-color .12s;display:block;width:100%}
+.dcard:hover{transform:translateY(-2px);border-color:var(--brand)}
+.dcard h2{font-size:22px}
+.dcard .meta{color:var(--muted);font-size:13px;margin:4px 0 16px}
+.dcard .offnow{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:2px 10px 2px 6px;font-size:13px;background:#fff}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.none{color:var(--muted);font-size:13px}
+
+/* department page */
+.head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.head h1{font-size:28px}
+.head .sub{color:var(--muted);font-size:14px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:10px 0 16px;overflow-x:auto}
+.tab{background:none;border:0;border-bottom:3px solid transparent;padding:8px 14px;font-weight:600;color:var(--muted);white-space:nowrap}
+.tab.on{color:var(--ink);border-color:var(--brand)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
+.months{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:thin}
+.mchip{flex:none;border:1px solid var(--line);background:#fff;border-radius:9px;padding:6px 12px;font-size:13px;font-weight:600;color:var(--muted)}
+.mchip small{display:block;font-weight:400;font-size:11px;line-height:1}
+.mchip.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.mchip.now{box-shadow:inset 0 -3px 0 var(--today)}
+.palette{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 14px}
+.palette .lbl{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-right:2px}
+.brush{display:inline-flex;align-items:center;gap:8px;border:2px solid var(--line);background:#fff;border-radius:10px;padding:5px 11px 5px 6px;font-weight:500;font-size:14px}
+.brush .sw{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700}
+.brush.on{border-color:var(--ink);box-shadow:0 0 0 2px rgba(42,36,33,.12)}
+.hint{font-size:13px;color:var(--muted);margin:0 0 10px}
+
+/* grid */
+.gridwrap{overflow:auto;border:1px solid var(--line);border-radius:10px;background:#fff;max-height:70vh}
+table.grid{border-collapse:separate;border-spacing:0;user-select:none;-webkit-user-select:none}
+.grid th,.grid td{border-right:1px solid var(--line2);border-bottom:1px solid var(--line2);text-align:center;padding:0}
+.grid thead th{position:sticky;background:var(--brand);color:#fff;font-weight:600;z-index:2}
+.grid thead tr.r1 th{top:0;height:26px;font-size:13px}
+.grid thead tr.r2 th{top:26px;height:22px;font-size:11px;font-weight:600;background:var(--wkend);color:#9A6A8A}
+.grid thead th.we{filter:brightness(.93)}
+.grid thead tr.r2 th.we{filter:none;background:#EFD9C4}
+.grid thead th.today{box-shadow:inset 0 -3px 0 var(--today)}
+.grid .name{position:sticky;left:0;z-index:3;background:#fff;text-align:left;padding:0 12px;min-width:140px;max-width:180px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:2px solid var(--line)}
+.grid thead .name{background:var(--brand);color:#fff;z-index:4;font-family:Georgia,serif}
+.grid thead tr.r2 .name{background:var(--brand-d)}
+.grid .name.me{background:var(--brand-l)}
+.cell{width:34px;min-width:34px;height:34px;font-size:12px;font-weight:700;color:#fff;background:#fff}
+.cell.we{background:#FCF6EE}
+.cell.today:not(.has){box-shadow:inset 1px 0 0 var(--today),inset -1px 0 0 var(--today)}
+.cell.edit{cursor:pointer}
+.cell.edit:hover{outline:2px solid rgba(42,36,33,.35);outline-offset:-2px}
+.cell.has{box-shadow:none}
+.cell.today.has{outline:2px solid var(--today);outline-offset:-2px}
+.cov th,.cov td{background:#FBF8F4;font-size:12px;color:var(--muted);font-weight:600}
+.cov td.clash{background:var(--clash);color:#A5421E}
+.cov .name{background:#FBF8F4;font-family:inherit}
+.emptyrow{padding:34px;text-align:center;color:var(--muted)}
+
+/* summary */
+.sumtable{border-collapse:collapse;width:100%;font-size:14px}
+.sumtable th,.sumtable td{padding:9px 12px;border-bottom:1px solid var(--line2);text-align:center}
+.sumtable th:first-child,.sumtable td:first-child{text-align:left;font-weight:600}
+.sumtable th .dot{margin-right:5px}
+.sumtable tfoot td{font-weight:700;background:#FBF8F4}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+
+/* modal */
+.back{position:fixed;inset:0;background:rgba(30,20,15,.45);display:grid;place-items:center;z-index:50;padding:16px}
+.modal{background:#fff;border-radius:16px;padding:24px;width:100%;max-width:460px;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.modal h2{font-size:22px;margin-bottom:14px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+.check{display:flex;gap:8px;align-items:center;font-size:14px;margin:0 0 14px;font-weight:500;color:var(--ink)}
+
+/* admin */
+.alist{display:grid;gap:8px}
+.arow{display:grid;grid-template-columns:1.2fr 1.4fr 1fr auto;gap:8px;align-items:center}
+.arow.t{grid-template-columns:auto 1.4fr 70px auto}
+.arow.d{grid-template-columns:1fr auto}
+.arow.a{grid-template-columns:1fr auto}
+.arow .btns{display:flex;gap:4px}
+.sec{margin:22px 0 8px;font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.note{font-size:13px;color:var(--muted)}
+.warn{background:#FFF4D6;border:1px solid #EFD28A;border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:14px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:10px;z-index:99;box-shadow:var(--shadow);max-width:90vw}
+.toast.bad{background:#B3392F}
+@media (max-width:720px){
+  .arow,.arow.t{grid-template-columns:1fr 1fr}
+  .who{display:none}
+  .brand{font-size:0;gap:0}
+  .top .wrap{gap:8px}
+  .row2{grid-template-columns:1fr}
+  main{padding-top:16px}
+}
+@media print{.top,.palette,.months,.tools,.tabs,.hint{display:none!important}.gridwrap{max-height:none}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+/* ---------- helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+const MN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const WD = ['Su','Mo','Tu','We','Th','Fr','Sa'];
+const WDL = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const dim = (y, m) => new Date(y, m, 0).getDate();
+const dow = (y, m, d) => new Date(y, m - 1, d).getDay();
+const todayStr = () => { const d = new Date(); return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate()); };
+const ls = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+
+/* ---------- state ---------- */
+let S = null;                 // server state
+let CFG = { pinRequired: false, domain: 'soroi.com' };
+let token = ls.get('slp_token');
+let view = token ? 'loading' : 'login';
+let deptId = null, tab = 'cal', month = null, brush = null, adminTab = 'people', sumPeriod = 'all';
+let stroke = null, busy = 0;
+
+async function api(action, params = {}) {
+  const r = await fetch('/api', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: JSON.stringify({ action, ...params }),
+  });
+  let data = {};
+  try { data = await r.json(); } catch {}
+  if (r.status === 401 && action !== 'login') { logout(true); throw new Error(data.error || 'Please sign in again.'); }
+  if (!r.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+function toast(msg, bad) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (bad ? ' bad' : '');
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), bad ? 4500 : 2200);
+}
+async function run(fn) {
+  try { return await fn(); } catch (e) { toast(e.message, true); }
+}
+async function load() {
+  S = await api('state');
+  if (!S.types.some((t) => t.id === brush) && brush !== 'erase') brush = S.types[0]?.id || 'erase';
+  const ms = monthsList();
+  if (!month || !ms.some((m) => m.key === month)) {
+    const now = todayStr().slice(0, 7);
+    month = ms.some((m) => m.key === now) ? now : ms[0]?.key;
+  }
+  if (deptId && !S.depts.some((d) => d.id === deptId)) { deptId = null; view = 'depts'; }
+}
+function logout(expired) {
+  token = null; ls.del('slp_token'); S = null; view = 'login'; render();
+  if (expired) toast('Please sign in again.', true);
+}
+
+/* ---------- derived ---------- */
+function monthsList() {
+  if (!S) return [];
+  const [sy, sm] = S.settings.start.split('-').map(Number);
+  const [ey, em] = S.settings.end.split('-').map(Number);
+  const out = [];
+  for (let y = sy, m = sm; y < ey || (y === ey && m <= em); m === 12 ? (y++, m = 1) : m++)
+    out.push({ key: `${y}-${pad(m)}`, y, m });
+  return out;
+}
+const typeById = (id) => S.types.find((t) => t.id === id);
+const deptPeople = (id) => S.people.filter((p) => p.dept === id);
+const canEdit = (p) => S.me.isAdmin || S.settings.editMode === 'anyone' || (p.email && p.email === S.me.email);
+const leaveOf = (pid, date) => S.leave[pid + '|' + date];
+function offOn(date, people) {
+  return people.map((p) => ({ p, e: leaveOf(p.id, date) })).filter((x) => x.e && typeById(x.e.t));
+}
+
+/* ---------- rendering ---------- */
+const app = $('#app');
+function header() {
+  if (!S) return '';
+  return `<header class="top"><div class="wrap">
+    <button class="brand" data-act="home" aria-label="Home"><span class="logo"><svg width="16" height="16" viewBox="0 0 32 32"><path d="M6 12h20M10 6v6M22 6v6M6 12v15h20V12" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Soroi Leave Planner</button>
+    <span class="spacer"></span>
+    <div class="who">${esc(S.me.name)}${S.me.isAdmin ? '<span class="badge">Admin</span>' : ''}<br>${esc(S.me.email)}</div>
+    ${S.me.isAdmin ? '<button class="btn sm" data-act="admin">Admin</button>' : ''}
+    <button class="btn sm" data-act="logout">Sign out</button>
+  </div></header>`;
+}
+function render() {
+  if (view === 'login') return renderLogin();
+  if (view === 'loading' || !S) { app.innerHTML = '<div class="wrap"><p style="padding:40px;color:var(--muted)">Loading…</p></div>'; return; }
+  let body = '';
+  if (view === 'depts') body = renderDepts();
+  else if (view === 'dept') body = renderDept();
+  else if (view === 'admin') body = renderAdmin();
+  const warn = !S.persistent ? '<div class="warn"><b>Demo mode:</b> no database is connected, so data will reset. Connect Upstash Redis in Vercel (see README).</div>' : '';
+  app.innerHTML = header() + `<main><div class="wrap">${warn}${body}</div></main>`;
+}
+
+function renderLogin() {
+  app.innerHTML = `<form class="login" id="loginForm">
+    <div class="logo" style="width:40px;height:40px;border-radius:10px"><svg width="22" height="22" viewBox="0 0 32 32"><path d="M6 12h20M10 6v6M22 6v6M6 12v15h20V12" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <h1>Soroi Leave Planner</h1>
+    <p>Sign in with your work email to see and record leave.</p>
+    <label class="f">Work email<input type="email" id="email" required autocomplete="email" placeholder="name@${esc(CFG.domain || 'soroi.com')}" value="${esc(ls.get('slp_email') || '')}"></label>
+    ${CFG.pinRequired ? '<label class="f">Team PIN<input type="password" id="pin" required autocomplete="current-password"></label>' : ''}
+    <div class="err" id="loginErr"></div>
+    <button class="btn primary" style="width:100%;padding:10px">Continue</button>
+  </form>`;
+}
+
+function renderDepts() {
+  const today = todayStr();
+  const cards = S.depts.map((d) => {
+    const ppl = deptPeople(d.id);
+    const off = offOn(today, ppl);
+    const chips = off.length
+      ? off.map((x) => `<span class="chip"><span class="dot" style="background:${esc(typeById(x.e.t).color)}"></span>${esc(x.p.name)} · ${esc(typeById(x.e.t).name)}</span>`).join('')
+      : '<span class="none">Everyone is in today</span>';
+    return `<button class="dcard" data-act="open-dept" data-id="${esc(d.id)}">
+      <h2>${esc(d.name)}</h2>
+      <div class="meta">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</div>
+      <div class="offnow">Off today</div><div class="chips">${chips}</div>
+    </button>`;
+  }).join('');
+  return `<div class="hello"><h1>Hello, ${esc(S.me.name)}</h1><p>Choose your department to open its leave calendar.</p></div>
+    <div class="cards">${cards || '<p class="none">No departments yet. An admin can add them under Admin.</p>'}</div>`;
+}
+
+function renderDept() {
+  const d = S.depts.find((x) => x.id === deptId);
+  const ppl = deptPeople(deptId);
+  const ms = monthsList();
+  const now = todayStr().slice(0, 7);
+  const idx = ms.findIndex((m) => m.key === month);
+  const mchips = ms.map((m) => `<button class="mchip${m.key === month ? ' on' : ''}${m.key === now ? ' now' : ''}" data-act="month" data-m="${m.key}">${MN[m.m - 1].slice(0, 3)}<small>${m.y}</small></button>`).join('');
+  const palette = S.types.map((t) => `<button class="brush${brush === t.id ? ' on' : ''}" data-act="brush" data-b="${esc(t.id)}"><span class="sw" style="background:${esc(t.color)}">${esc(t.code)}</span>${esc(t.name)}</button>`).join('')
+    + `<button class="brush${brush === 'erase' ? ' on' : ''}" data-act="brush" data-b="erase"><span class="sw" style="background:#fff;color:#7A6E66;border:1px dashed #bbb">✕</span>Clear</button>`;
+  const off = offOn(todayStr(), ppl);
+  const sub = off.length ? 'Off today: ' + off.map((x) => esc(x.p.name)).join(', ') : '';
+  return `<div class="head"><div><h1>${esc(d.name)}</h1><div class="sub">${sub}</div></div><span class="spacer"></span>
+      <button class="btn" data-act="export">Export CSV</button>
+      <button class="btn primary" data-act="add-leave">+ Add leave</button></div>
+    <div class="tabs"><button class="tab${tab === 'cal' ? ' on' : ''}" data-act="tab" data-t="cal">Calendar</button><button class="tab${tab === 'sum' ? ' on' : ''}" data-act="tab" data-t="sum">Summary</button></div>
+    ${tab === 'cal' ? `
+      <div class="months">${mchips}</div>
+      <div class="palette"><span class="lbl">Brush</span>${palette}</div>
+      <p class="hint">Pick a leave type, then click or drag across days to mark them. Click a coloured day with the same brush to remove it. Use “Add leave” for a date range.</p>
+      ${gridHtml(ppl, ms[idx])}` : summaryHtml(ppl, ms)}`;
+}
+
+function gridHtml(ppl, m) {
+  if (!m) return '';
+  const n = dim(m.y, m.m), today = todayStr();
+  let r1 = `<tr class="r1"><th class="name" rowspan="1">${MN[m.m - 1]} ${m.y}</th>`, r2 = '<tr class="r2"><th class="name"></th>';
+  for (let d = 1; d <= n; d++) {
+    const w = dow(m.y, m.m, d), we = w === 0 || w === 6, t = ymd(m.y, m.m, d) === today;
+    r1 += `<th class="${we ? 'we' : ''}${t ? ' today' : ''}">${d}</th>`;
+    r2 += `<th class="${we ? 'we' : ''}${t ? ' today' : ''}">${WD[w]}</th>`;
+  }
+  let rows = '';
+  for (const p of ppl) {
+    const ed = canEdit(p);
+    rows += `<tr><th class="name${p.email && p.email === S.me.email ? ' me' : ''}" title="${esc(p.name)}">${esc(p.name)}</th>`;
+    for (let d = 1; d <= n; d++) {
+      const date = ymd(m.y, m.m, d), w = dow(m.y, m.m, d), e = leaveOf(p.id, date), t = e && typeById(e.t);
+      const label = t ? `${p.name} · ${t.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}${e.n ? ' — ' + e.n : ''}` : `${p.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}`;
+      rows += `<td class="cell${w === 0 || w === 6 ? ' we' : ''}${date === today ? ' today' : ''}${ed ? ' edit' : ''}${t ? ' has' : ''}" data-p="${esc(p.id)}" data-d="${date}" title="${esc(label)}"${t ? ` style="background:${esc(t.color)}"` : ''}>${t ? esc(t.code) : ''}</td>`;
+    }
+    rows += '</tr>';
+  }
+  if (!ppl.length) rows = `<tr><td colspan="${n + 1}" class="emptyrow">No one in this department yet.${S.me.isAdmin ? ' Add people under Admin → People.' : ' Ask an admin to add the team.'}</td></tr>`;
+  let cov = '<tr class="cov"><th class="name">Off each day</th>';
+  for (let d = 1; d <= n; d++) {
+    const c = offOn(ymd(m.y, m.m, d), ppl).length;
+    cov += `<td class="${S.settings.clash && c >= S.settings.clash ? 'clash' : ''}">${c || ''}</td>`;
+  }
+  cov += '</tr>';
+  return `<div class="gridwrap"><table class="grid"><thead>${r1}</tr>${r2}</tr></thead><tbody>${rows}${ppl.length ? cov : ''}</tbody></table></div>`;
+}
+
+function summaryHtml(ppl, ms) {
+  const opts = `<option value="all">Whole calendar (${MN[ms[0].m - 1].slice(0, 3)} ${ms[0].y} – ${MN[ms.at(-1).m - 1].slice(0, 3)} ${ms.at(-1).y})</option>` + ms.map((m) => `<option value="${m.key}"${sumPeriod === m.key ? ' selected' : ''}>${MN[m.m - 1]} ${m.y}</option>`).join('');
+  const counts = {}, tot = {};
+  for (const p of ppl) counts[p.id] = {};
+  for (const [k, e] of Object.entries(S.leave)) {
+    const [pid, date] = k.split('|');
+    if (!counts[pid] || !typeById(e.t)) continue;
+    if (sumPeriod !== 'all' && !date.startsWith(sumPeriod)) continue;
+    if (date.slice(0, 7) < ms[0].key || date.slice(0, 7) > ms.at(-1).key) continue;
+    counts[pid][e.t] = (counts[pid][e.t] || 0) + 1;
+    tot[e.t] = (tot[e.t] || 0) + 1;
+  }
+  const head = S.types.map((t) => `<th><span class="dot" style="background:${esc(t.color)}"></span>${esc(t.name)}</th>`).join('');
+  const rows = ppl.map((p) => {
+    const c = counts[p.id];
+    return `<tr><td>${esc(p.name)}</td>${S.types.map((t) => `<td>${c[t.id] || '–'}</td>`).join('')}<td><b>${Object.values(c).reduce((a, b) => a + b, 0)}</b></td></tr>`;
+  }).join('');
+  const foot = `<tr><td>Team total</td>${S.types.map((t) => `<td>${tot[t.id] || 0}</td>`).join('')}<td>${Object.values(tot).reduce((a, b) => a + b, 0)}</td></tr>`;
+  return `<div class="tools"><label style="font-size:13px;font-weight:600;color:var(--muted)">Period <select data-chg="period">${opts}</select></label></div>
+    <div class="panel" style="overflow:auto"><table class="sumtable"><thead><tr><th>Name</th>${head}<th>Total days</th></tr></thead><tbody>${rows || `<tr><td colspan="${S.types.length + 2}" class="none">No people yet.</td></tr>`}</tbody><tfoot>${foot}</tfoot></table></div>
+    <p class="note" style="margin-top:10px">Counts every day marked, weekends included.</p>`;
+}
+
+/* ----- admin ----- */
+function renderAdmin() {
+  const T = [['people', 'People'], ['depts', 'Departments'], ['types', 'Leave types'], ['admins', 'Admins'], ['settings', 'Settings']];
+  const tabs = `<div class="tabs">${T.map(([k, l]) => `<button class="tab${adminTab === k ? ' on' : ''}" data-act="admin-tab" data-t="${k}">${l}</button>`).join('')}</div>`;
+  let body = '';
+  if (adminTab === 'people') {
+    const dopts = (sel) => S.depts.map((d) => `<option value="${esc(d.id)}"${d.id === sel ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
+    body = `<div class="panel"><h3>Add people</h3>
+      <div class="row2" style="margin-top:12px"><label class="f">Department<select id="np-dept">${dopts(deptId)}</select></label>
+      <label class="f">Email <span style="font-weight:400">(optional, single person)</span><input id="np-email" type="email" placeholder="name@soroi.com"></label></div>
+      <label class="f">Name(s) — one per line to add several at once<textarea id="np-name" rows="3" placeholder="Mercy&#10;Eric&#10;Kathy"></textarea></label>
+      <button class="btn primary" data-act="p-add">Add</button>
+      <p class="note" style="margin-bottom:0">Adding someone’s email lets them edit their own row when editing is set to “own row only”.</p></div>`
+      + S.depts.map((d) => `<div class="sec">${esc(d.name)}</div><div class="alist">${deptPeople(d.id).map((p) => `<div class="arow" data-row data-id="${esc(p.id)}">
+        <input value="${esc(p.name)}" data-chg="p-upd" data-f="name" aria-label="Name">
+        <input value="${esc(p.email || '')}" data-chg="p-upd" data-f="email" placeholder="email (optional)" aria-label="Email">
+        <select data-chg="p-upd" data-f="dept" aria-label="Department">${dopts(p.dept)}</select>
+        <span class="btns"><button class="btn sm" data-act="p-move" data-id="${esc(p.id)}" data-dir="up" aria-label="Move up">▲</button><button class="btn sm" data-act="p-move" data-id="${esc(p.id)}" data-dir="down" aria-label="Move down">▼</button><button class="btn sm danger" data-act="p-del" data-id="${esc(p.id)}">Remove</button></span></div>`).join('') || '<span class="none">No one yet.</span>'}</div>`).join('');
+  } else if (adminTab === 'depts') {
+    body = `<div class="panel"><h3>Departments</h3><div class="alist" style="margin-top:12px">${S.depts.map((d) => `<div class="arow d" data-row data-id="${esc(d.id)}"><input value="${esc(d.name)}" data-chg="d-upd" aria-label="Department name"><button class="btn sm danger" data-act="d-del" data-id="${esc(d.id)}">Remove</button></div>`).join('')}</div>
+      <div class="sec">Add a department</div><div class="arow d"><input id="nd-name" placeholder="e.g. Finance"><button class="btn primary" data-act="d-add">Add</button></div></div>`;
+  } else if (adminTab === 'types') {
+    body = `<div class="panel"><h3>Leave types</h3><p class="note">Each type has a colour and a short code shown inside the calendar cell.</p><div class="alist" style="margin-top:12px">${S.types.map((t) => `<div class="arow t" data-row data-id="${esc(t.id)}"><input type="color" value="${esc(t.color)}" data-chg="t-upd" data-f="color" aria-label="Colour"><input value="${esc(t.name)}" data-chg="t-upd" data-f="name" aria-label="Name"><input value="${esc(t.code)}" maxlength="2" data-chg="t-upd" data-f="code" aria-label="Code"><button class="btn sm danger" data-act="t-del" data-id="${esc(t.id)}">Remove</button></div>`).join('')}</div>
+      <div class="sec">Add a leave type</div><div class="arow t"><input type="color" id="nt-color" value="#2A9D8F"><input id="nt-name" placeholder="e.g. Study leave"><input id="nt-code" maxlength="2" placeholder="SL"><button class="btn primary" data-act="t-add">Add</button></div></div>`;
+  } else if (adminTab === 'admins') {
+    body = `<div class="panel"><h3>Admins</h3><p class="note">Admins can edit anyone’s leave and manage people, departments, leave types and settings.</p><div class="alist" style="margin-top:12px">${S.admins.map((a) => `<div class="arow a"><span>${esc(a.email)}${a.builtin ? ' <span class="note">(built in)</span>' : ''}</span>${a.builtin ? '' : `<button class="btn sm danger" data-act="a-del" data-e="${esc(a.email)}">Remove</button>`}</div>`).join('')}</div>
+      <div class="sec">Add an admin</div><div class="arow a"><input id="na-email" type="email" placeholder="name@soroi.com"><button class="btn primary" data-act="a-add">Add</button></div></div>`;
+  } else {
+    const st = S.settings;
+    body = `<div class="panel" style="max-width:560px"><h3>Settings</h3><div style="margin-top:12px">
+      <label class="f">Who can edit leave?
+        <select id="s-edit"><option value="anyone"${st.editMode === 'anyone' ? ' selected' : ''}>Anyone signed in can edit anyone in the team</option><option value="own"${st.editMode === 'own' ? ' selected' : ''}>People can edit only their own row (admins edit all)</option></select></label>
+      <div class="row2"><label class="f">Calendar starts<input type="month" id="s-start" value="${esc(st.start)}"></label><label class="f">Calendar ends<input type="month" id="s-end" value="${esc(st.end)}"></label></div>
+      <label class="f">Highlight days when this many people are off (0 = never)<input type="number" id="s-clash" min="0" max="50" value="${st.clash}"></label>
+      <button class="btn primary" data-act="s-save">Save settings</button></div></div>`;
+  }
+  return `<div class="head"><h1>Admin</h1><span class="spacer"></span><button class="btn" data-act="home">Back to departments</button></div>${tabs}${body}`;
+}
+
+/* ---------- modal ---------- */
+function openModal(html) {
+  closeModal();
+  const b = document.createElement('div');
+  b.className = 'back'; b.id = 'modal';
+  b.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+  b.addEventListener('mousedown', (e) => { if (e.target === b) closeModal(); });
+  document.body.appendChild(b);
+  const f = b.querySelector('input,select,textarea'); if (f) f.focus();
+}
+function closeModal() { const m = $('#modal'); if (m) m.remove(); }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+function addLeaveModal() {
+  const ppl = deptPeople(deptId).filter(canEdit);
+  if (!ppl.length) return toast('There is no one you can add leave for yet.', true);
+  const ms = monthsList(), first = `${ms[0].key}-01`, last = ymd(ms.at(-1).y, ms.at(-1).m, dim(ms.at(-1).y, ms.at(-1).m));
+  const def = (month || ms[0].key) + '-01';
+  const mine = ppl.find((p) => p.id === S.me.personId) || ppl[0];
+  openModal(`<h2>Add leave</h2><form id="leaveForm">
+    <label class="f">Who<select id="lf-p">${ppl.map((p) => `<option value="${esc(p.id)}"${p.id === mine.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    <label class="f">Type<select id="lf-t">${S.types.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
+    <div class="row2"><label class="f">From<input type="date" id="lf-from" min="${first}" max="${last}" value="${def}" required></label><label class="f">To<input type="date" id="lf-to" min="${first}" max="${last}" value="${def}" required></label></div>
+    <label class="check"><input type="checkbox" id="lf-wk"> Skip Saturdays and Sundays</label>
+    <label class="f">Note (optional)<input id="lf-n" maxlength="140" placeholder="e.g. ITB Berlin, family trip"></label>
+    <div class="err" id="lf-err"></div>
+    <div class="actions"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save leave</button></div></form>`);
+}
+
+/* ---------- actions ---------- */
+function applyLocal(pid, dates, type, note) {
+  for (const d of dates) {
+    if (type) S.leave[pid + '|' + d] = { t: type, n: note || '', by: S.me.email };
+    else delete S.leave[pid + '|' + d];
+  }
+}
+async function setLeave(pid, dates, type, note) {
+  applyLocal(pid, dates, type, note);
+  let ok = true;
+  try { await api('leave.set', { personId: pid, dates, type, note }); }
+  catch (e) { ok = false; toast(e.message, true); await load(); }
+  render();
+  return ok;
+}
+async function admin(action, params, msg) {
+  await run(async () => { await api(action, params); await load(); if (msg) toast(msg); render(); });
+}
+const val = (id) => ($('#' + id) || {}).value;
+
+document.addEventListener('submit', async (e) => {
+  if (e.target.id === 'loginForm') {
+    e.preventDefault();
+    const email = val('email'), pin = val('pin');
+    $('#loginErr').textContent = '';
+    try {
+      const r = await api('login', { email, pin });
+      token = r.token; ls.set('slp_token', token); ls.set('slp_email', email.trim());
+      view = 'loading'; render(); await load(); view = 'depts'; render();
+    } catch (err) { view = 'login'; renderLogin(); $('#loginErr').textContent = err.message; }
+  }
+  if (e.target.id === 'leaveForm') {
+    e.preventDefault();
+    const from = val('lf-from'), to = val('lf-to'), skip = $('#lf-wk').checked;
+    if (to < from) { $('#lf-err').textContent = 'The end date must not be before the start date.'; return; }
+    const dates = [];
+    for (let d = new Date(from + 'T00:00:00'); ymdD(d) <= to; d.setDate(d.getDate() + 1)) {
+      if (skip && (d.getDay() === 0 || d.getDay() === 6)) continue;
+      dates.push(ymdD(d));
+    }
+    if (!dates.length) { $('#lf-err').textContent = 'No days selected.'; return; }
+    if (dates.length > 400) { $('#lf-err').textContent = 'Please choose a shorter range.'; return; }
+    const who = val('lf-p'), kind = val('lf-t'), note = val('lf-n');
+    closeModal();
+    if (await setLeave(who, dates, kind, note)) toast(`Saved ${dates.length} day${dates.length > 1 ? 's' : ''}`);
+  }
+});
+const ymdD = (d) => ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const a = el.dataset.act;
+  if (a === 'logout') return logout();
+  if (a === 'home') { view = 'depts'; return render(); }
+  if (a === 'open-dept') { deptId = el.dataset.id; view = 'dept'; tab = 'cal'; return render(); }
+  if (a === 'month') { month = el.dataset.m; render(); const c = $('.mchip.on'); if (c) c.scrollIntoView({ inline: 'center', block: 'nearest' }); return; }
+  if (a === 'brush') { brush = el.dataset.b; return render(); }
+  if (a === 'tab') { tab = el.dataset.t; return render(); }
+  if (a === 'add-leave') return addLeaveModal();
+  if (a === 'close') return closeModal();
+  if (a === 'export') return exportCsv();
+  if (a === 'admin') { view = 'admin'; return render(); }
+  if (a === 'admin-tab') { adminTab = el.dataset.t; return render(); }
+  if (a === 'p-add') {
+    const r = await run(() => api('people.add', { name: val('np-name'), dept: val('np-dept'), email: val('np-email') }));
+    if (r) { await load(); render(); toast(`Added ${r.added}`); } return;
+  }
+  if (a === 'p-move') return admin('people.update', { id: el.dataset.id, move: el.dataset.dir });
+  if (a === 'p-del') { if (confirm('Remove this person and all of their recorded leave?')) admin('people.remove', { id: el.dataset.id }, 'Removed'); return; }
+  if (a === 'd-add') return admin('depts.save', { name: val('nd-name') }, 'Department added');
+  if (a === 'd-del') { if (confirm('Remove this department?')) admin('depts.remove', { id: el.dataset.id }, 'Removed'); return; }
+  if (a === 't-add') return admin('types.save', { name: val('nt-name'), code: val('nt-code'), color: val('nt-color') }, 'Leave type added');
+  if (a === 't-del') { if (confirm('Remove this leave type? Any days already marked with it will be cleared.')) admin('types.remove', { id: el.dataset.id }, 'Removed'); return; }
+  if (a === 'a-add') return admin('admins.add', { email: val('na-email') }, 'Admin added');
+  if (a === 'a-del') { if (confirm('Remove this admin?')) admin('admins.remove', { email: el.dataset.e }, 'Removed'); return; }
+  if (a === 's-save') return admin('settings.save', { editMode: val('s-edit'), start: val('s-start'), end: val('s-end'), clash: val('s-clash') }, 'Settings saved');
+});
+
+document.addEventListener('change', async (e) => {
+  const el = e.target.closest('[data-chg]');
+  if (!el) return;
+  const c = el.dataset.chg, row = el.closest('[data-row]');
+  if (c === 'period') { sumPeriod = el.value; return render(); }
+  if (c === 'p-upd') return admin('people.update', { id: row.dataset.id, [el.dataset.f]: el.value }, 'Saved');
+  if (c === 'd-upd') return admin('depts.save', { id: row.dataset.id, name: el.value }, 'Saved');
+  if (c === 't-upd') {
+    const [color, name, code] = row.querySelectorAll('input');
+    return admin('types.save', { id: row.dataset.id, name: name.value, code: code.value, color: color.value }, 'Saved');
+  }
+});
+
+/* ----- painting on the grid ----- */
+function cellInfo(el) { return el && { p: el.dataset.p, d: el.dataset.d, el }; }
+function previewCell(el, mode) {
+  if (mode === 'paint') { const t = typeById(brush); el.style.background = t.color; el.textContent = t.code; el.classList.add('has'); }
+  else { el.style.background = ''; el.textContent = ''; el.classList.remove('has'); }
+}
+document.addEventListener('pointerdown', (e) => {
+  if (e.button > 0) return;
+  const el = e.target.closest('.cell.edit');
+  if (!el || view !== 'dept' || !brush) return;
+  const e0 = leaveOf(el.dataset.p, el.dataset.d);
+  const mode = brush === 'erase' || (e0 && e0.t === brush) ? 'clear' : 'paint';
+  stroke = { mode, cells: new Map() };
+  addToStroke(el);
+});
+function addToStroke(el) {
+  const k = el.dataset.p + '|' + el.dataset.d;
+  if (!stroke || stroke.cells.has(k)) return;
+  stroke.cells.set(k, el);
+  previewCell(el, stroke.mode);
+}
+document.addEventListener('pointerover', (e) => {
+  if (!stroke || e.pointerType === 'touch' || !(e.buttons & 1)) return;
+  const el = e.target.closest('.cell.edit');
+  if (el) addToStroke(el);
+});
+document.addEventListener('pointerup', async () => {
+  if (!stroke) return;
+  const { mode, cells } = stroke; stroke = null;
+  const byPerson = {};
+  for (const k of cells.keys()) { const [p, d] = k.split('|'); (byPerson[p] = byPerson[p] || []).push(d); }
+  for (const [pid, dates] of Object.entries(byPerson)) applyLocal(pid, dates, mode === 'paint' ? brush : null);
+  render();
+  for (const [pid, dates] of Object.entries(byPerson)) {
+    api('leave.set', { personId: pid, dates, type: mode === 'paint' ? brush : null }).catch(async (err) => { toast(err.message, true); await load(); render(); });
+  }
+});
+document.addEventListener('pointercancel', () => { if (stroke) { stroke = null; render(); } });
+document.addEventListener('dragstart', (e) => { if (e.target.closest('.grid')) e.preventDefault(); });
+
+/* ----- export ----- */
+function exportCsv() {
+  const ppl = deptPeople(deptId), d = S.depts.find((x) => x.id === deptId);
+  const q = (s) => '"' + String(s ?? '').replace(/"/g, '""') + '"';
+  const rows = [['Person', 'Department', 'Date', 'Day', 'Leave type', 'Note']];
+  for (const p of ppl) {
+    const mine = Object.entries(S.leave).filter(([k]) => k.startsWith(p.id + '|')).map(([k, e]) => [k.split('|')[1], e]).sort();
+    for (const [date, e] of mine) {
+      const t = typeById(e.t); if (!t) continue;
+      const [y, m, dd] = date.split('-').map(Number);
+      rows.push([p.name, d.name, date, WDL[dow(y, m, dd)], t.name, e.n || '']);
+    }
+  }
+  const blob = new Blob(['﻿' + rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `leave-${d.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+/* ---------- boot ---------- */
+(async function boot() {
+  try { CFG = await api('config'); } catch {}
+  if (token) {
+    try { await load(); view = 'depts'; } catch { view = 'login'; }
+  }
+  render();
+  // keep the team in sync
+  setInterval(async () => {
+    if (!S || document.hidden || stroke || $('#modal') || !['depts', 'dept'].includes(view)) return;
+    try { const prev = JSON.stringify(S.leave); await load(); if (JSON.stringify(S.leave) !== prev && !stroke && !$('#modal')) render(); } catch {}
+  }, 30000);
+})();
+</script>
+</body>
+</html>

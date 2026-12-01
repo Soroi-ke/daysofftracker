@@ -1,0 +1,7 @@
+{
+  "name": "soroi-leave-planner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Leave and off-day planner for Soroi Collection reservations and sales & marketing teams",
+  "engines": { "node": ">=18" }
+}
