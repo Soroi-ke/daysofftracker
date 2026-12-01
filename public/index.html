@@ -169,6 +169,9 @@ table.grid{border-collapse:separate;border-spacing:0;user-select:none;-webkit-us
 .pwrow{display:flex;gap:8px;margin-top:4px}.pwrow input{flex:1;margin:0!important;font-family:ui-monospace,Menlo,monospace}
 .copybox{white-space:pre-wrap;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;font-family:ui-monospace,Menlo,monospace;font-size:13px;margin:12px 0}
 input:disabled,select:disabled{background:var(--line2);color:var(--muted)}
+/* sheet setup */
+.steps{padding-left:20px;line-height:1.6}.steps li{margin-bottom:8px}
+code{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:12.5px}
 /* half days */
 .cell.half{color:var(--ink)}
 @media (max-width:720px){.arow.u,.arow.h{grid-template-columns:1fr 1fr}}
@@ -359,6 +362,7 @@ function renderDept() {
   const holLine = hols.length ? `<div class="hols"><b>Public holidays:</b> ${hols.map(([date, h]) => `<span>${esc(longDate(date))} · ${esc(h.n)}${h.p ? ' <i title="Moon-dependent date, confirmed by gazette notice">(to be confirmed)</i>' : ''}</span>`).join('')}</div>` : '';
   const canAdd = ppl.some(canEdit);
   return `<div class="head"><div><h1>${esc(d.name)}</h1><div class="sub">${sub}</div></div><span class="spacer"></span>
+      ${isAdmin() && S.sheet && S.sheet.configured ? '<button class="btn" data-act="sync">Sync to Google Sheet</button>' : ''}
       <button class="btn" data-act="export">Export CSV</button>
       ${canAdd ? '<button class="btn primary" data-act="add-leave">+ Add leave</button>' : ''}</div>
     <div class="tabs"><button class="tab${tab === 'cal' ? ' on' : ''}" data-act="tab" data-t="cal">Calendar</button><button class="tab${tab === 'sum' ? ' on' : ''}" data-act="tab" data-t="sum">Summary</button></div>
@@ -431,7 +435,7 @@ function summaryHtml(ppl, ms) {
 /* ----- admin ----- */
 const roleLabel = { admin: 'Admin', user: 'Team member', viewer: 'View only' };
 function renderAdmin() {
-  const T = [['users', 'Users'], ['depts', 'Departments'], ['types', 'Leave types'], ['holidays', 'Public holidays'], ['settings', 'Settings']];
+  const T = [['users', 'Users'], ['depts', 'Departments'], ['types', 'Leave types'], ['holidays', 'Public holidays'], ['sheet', 'Google Sheet'], ['settings', 'Settings']];
   const tabs = `<div class="tabs">${T.map(([k, l]) => `<button class="tab${adminTab === k ? ' on' : ''}" data-act="admin-tab" data-t="${k}">${l}</button>`).join('')}</div>`;
   const dopts = (sel, none) => (none ? `<option value=""${!sel ? ' selected' : ''}>— No department —</option>` : '') + S.depts.map((d) => `<option value="${esc(d.id)}"${d.id === sel ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
   const ropts = (sel) => Object.entries(roleLabel).map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${l}</option>`).join('');
@@ -468,6 +472,24 @@ function renderAdmin() {
       <div class="arow h" style="margin-top:12px"><input type="date" id="nh-date"><input id="nh-name" placeholder="Holiday name (e.g. Election day)"><button class="btn primary" data-act="h-add">Add holiday</button></div>
       <div class="arow h" style="margin-top:8px"><input type="number" id="hy-year" min="2024" max="2040" value="${esc((S.settings.end || '2027').slice(0, 4))}"><span class="note">Add the standard Kenyan holidays for this year</span><button class="btn" data-act="h-year">Add year</button></div></div>`
       + Object.entries(byYear).map(([y, list]) => `<div class="sec">${y}</div><div class="alist">${list.map(([date, h]) => `<div class="arow h" data-row data-date="${date}"><input type="date" value="${date}" data-chg="h-upd" data-f="date" aria-label="Date"><input value="${esc(h.n)}" data-chg="h-upd" data-f="name" aria-label="Name"><span class="btns"><span class="note">${WDL[dowOf(date)].slice(0, 3)}${h.p ? ' · <i title="Moon-dependent">to be confirmed</i>' : ''}</span><button class="btn sm danger" data-act="h-del" data-date="${date}">Remove</button></span></div>`).join('')}</div>`).join('');
+  } else if (adminTab === 'sheet') {
+    const sh = S.sheet || {};
+    const when = sh.lastSync ? new Date(sh.lastSync).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
+    body = sh.configured
+      ? `<div class="panel"><h3>Google Sheet</h3>
+          <p>Connected. “Sync” copies the current leave, summary and public holidays into your sheet (tabs <b>Leave log</b>, <b>Summary</b> and <b>Holidays</b>). The sync is one-way: changes made in the sheet are overwritten next time, so don’t keep other data in those three tabs.</p>
+          <p class="note">Last synced: <b>${esc(when)}</b></p>
+          <div class="tools"><button class="btn primary" data-act="sync">Sync now</button><a class="btn" href="${esc(sh.url)}" target="_blank" rel="noopener">Open the sheet</a></div>
+          <p class="note" style="margin-bottom:0">Robot account used: ${esc(sh.email)}</p></div>`
+      : `<div class="panel"><h3>Connect a Google Sheet</h3>
+          <p class="note">One-time setup (about 10 minutes). It lets an admin copy the leave data into a Google Sheet with one click, for sharing, reporting and backup.</p>
+          <ol class="steps">
+            <li>Go to <a href="https://console.cloud.google.com" target="_blank" rel="noopener">console.cloud.google.com</a>, create a project, then search for <b>Google Sheets API</b> and click <b>Enable</b>.</li>
+            <li>Open <b>IAM &amp; Admin → Service accounts → Create service account</b>. Open it, go to <b>Keys → Add key → Create new key → JSON</b>, and download the file.</li>
+            <li>Create an empty Google Sheet. Click <b>Share</b> and add the service account’s email (it ends in <code>.iam.gserviceaccount.com</code>) as an <b>Editor</b>.</li>
+            <li>In Vercel → <b>Settings → Environment Variables</b> add <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> (paste the whole contents of the downloaded file) and <code>GOOGLE_SHEET_ID</code> (the sheet’s web address, or the part between <code>/d/</code> and <code>/edit</code>).</li>
+            <li><b>Redeploy</b>, then come back to this page and press Sync.</li>
+          </ol></div>`;
   } else {
     const st = S.settings;
     body = `<div class="panel" style="max-width:560px"><h3>Settings</h3><div style="margin-top:12px">
@@ -618,6 +640,12 @@ document.addEventListener('click', async (e) => {
   if (a === 'close') return closeModal();
   if (a === 'pw') return passwordModal(false);
   if (a === 'export') return exportCsv();
+  if (a === 'sync') {
+    const old = el.textContent; el.disabled = true; el.textContent = 'Syncing…';
+    const r = await run(() => api('sheet.sync'));
+    if (r) { await load(); toast(`Synced ${r.rows} leave day${r.rows === 1 ? '' : 's'} to the Google Sheet`); }
+    render(); return;
+  }
   if (a === 'admin') { view = 'admin'; return render(); }
   if (a === 'admin-tab') { adminTab = el.dataset.t; return render(); }
   if (a === 'gen-pw') { $('#nu-pw').value = genPassword(); return; }

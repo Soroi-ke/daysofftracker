@@ -234,6 +234,107 @@ async function createOwner(password) {
   return user;
 }
 
+
+/* ---------- optional: one-way sync to a Google Sheet ---------- */
+function googleCreds() {
+  let email = process.env.GOOGLE_CLIENT_EMAIL, key = process.env.GOOGLE_PRIVATE_KEY;
+  if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
+    try {
+      const j = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+      email = j.client_email;
+      key = j.private_key;
+    } catch {}
+  }
+  const id = String(process.env.GOOGLE_SHEET_ID || '').trim().replace(/^.*\/d\/([^/?#]+).*$/, '$1');
+  if (!email || !key || !id) return null;
+  return { email, key: String(key).replace(/\\n/g, '\n'), id };
+}
+async function googleToken(c) {
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64(JSON.stringify({ iss: c.email, scope: 'https://www.googleapis.com/auth/spreadsheets', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
+  let sig;
+  try {
+    sig = crypto.createSign('RSA-SHA256').update(head + '.' + claim).sign(c.key, 'base64url');
+  } catch {
+    fail(400, 'The Google service account key is not valid. Paste the full JSON key into GOOGLE_SERVICE_ACCOUNT_JSON.');
+  }
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: head + '.' + claim + '.' + sig }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.access_token) fail(400, 'Google refused the service account sign-in. Check the key in GOOGLE_SERVICE_ACCOUNT_JSON.');
+  return d.access_token;
+}
+async function gfetch(url, token, c, opts = {}) {
+  const r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 403) fail(400, `Google says no access. Share the sheet with ${c.email} as an Editor, and make sure the Google Sheets API is enabled.`);
+    if (r.status === 404) fail(400, 'Google could not find that sheet. Check GOOGLE_SHEET_ID.');
+    fail(502, 'Google Sheets error: ' + ((d.error && d.error.message) || r.status));
+  }
+  return d;
+}
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+async function buildSheetTabs() {
+  const [users, depts, types, leave, settings, holidays] = await Promise.all([getUsers(), db.hgetall('depts'), db.hgetall('types'), db.hgetall('leave'), getSettings(), getHolidays()]);
+  const D = parse(depts).sort(byOrder), T = parse(types).sort(byOrder);
+  const deptName = (id) => (D.find((d) => d.id === id) || {}).name || '';
+  const typeOf = Object.fromEntries(T.map((t) => [t.id, t]));
+  const userOf = Object.fromEntries(users.map((u) => [u.id, u]));
+  const wt = (date, e) => (weekday(date) === 0 || holidays[date] ? 0 : weekday(date) === 6 ? settings.satWeight : 1) * (e.h ? 0.5 : 1);
+  const entries = [];
+  for (const [k, v] of Object.entries(leave)) {
+    const [uid, date] = k.split('|'), e = JSON.parse(v), u = userOf[uid], t = typeOf[e.t];
+    if (u && t) entries.push({ date, u, e, t });
+  }
+  const dOrder = (u) => { const i = D.findIndex((d) => d.id === u.dept); return i < 0 ? 999 : i; };
+  entries.sort((a, b) => a.date.localeCompare(b.date) || dOrder(a.u) - dOrder(b.u) || (a.u.order || 0) - (b.u.order || 0));
+  const lengthOf = (e) => (e.h === 'am' ? 'Half day (morning)' : e.h === 'pm' ? 'Half day (afternoon)' : 'Full day');
+  const log = [['Date', 'Day', 'Person', 'Department', 'Leave type', 'Length', 'Counts as (days)', 'Note', 'Recorded by']]
+    .concat(entries.map(({ date, u, e, t }) => [date, DAY_NAMES[weekday(date)], u.name, deptName(u.dept), t.name, lengthOf(e), wt(date, e), e.n || '', e.by || '']));
+  // summary over the calendar range
+  const inRange = (date) => date.slice(0, 7) >= settings.start && date.slice(0, 7) <= settings.end;
+  const people = users.filter((u) => u.dept).sort((a, b) => dOrder(a) - dOrder(b) || (a.order || 0) - (b.order || 0));
+  const totals = {};
+  for (const u of people) totals[u.id] = {};
+  for (const { date, u, e, t } of entries) if (totals[u.id] && inRange(date)) totals[u.id][t.id] = (totals[u.id][t.id] || 0) + wt(date, e);
+  const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+  const summary = [['Person', 'Department', ...T.map((t) => t.name), 'Total days']]
+    .concat(people.map((u) => [u.name, deptName(u.dept), ...T.map((t) => totals[u.id][t.id] || 0), sum(totals[u.id])]));
+  const grand = T.map((t) => people.reduce((a, u) => a + (totals[u.id][t.id] || 0), 0));
+  summary.push(['All teams', '', ...grand, sum(grand)], [], [`Calendar range ${settings.start} to ${settings.end}. Sundays and public holidays never count; Saturdays count as ${settings.satWeight} day.`], ['Last synced (UTC)', new Date().toISOString().slice(0, 16).replace('T', ' ')]);
+  const hol = [['Date', 'Day', 'Public holiday', 'Status']].concat(Object.entries(holidays).sort().map(([d, h]) => [d, DAY_NAMES[weekday(d)], h.n, h.p ? 'To be confirmed' : 'Confirmed']));
+  return { tabs: { 'Leave log': log, Summary: summary, Holidays: hol }, count: entries.length };
+}
+async function pushToSheet(c, tabs) {
+  const token = await googleToken(c);
+  const base = 'https://sheets.googleapis.com/v4/spreadsheets/' + c.id;
+  const meta = await gfetch(base + '?fields=sheets.properties(title,sheetId)', token, c);
+  const have = new Map((meta.sheets || []).map((x) => [x.properties.title, x.properties.sheetId]));
+  const missing = Object.keys(tabs).filter((t) => !have.has(t));
+  if (missing.length) {
+    const r = await gfetch(base + ':batchUpdate', token, c, { method: 'POST', body: JSON.stringify({ requests: missing.map((title) => ({ addSheet: { properties: { title } } })) }) });
+    (r.replies || []).forEach((x, i) => have.set(missing[i], x.addSheet.properties.sheetId));
+  }
+  const names = Object.keys(tabs);
+  await gfetch(base + '/values:batchClear', token, c, { method: 'POST', body: JSON.stringify({ ranges: names.map((t) => `'${t}'!A:Z`) }) });
+  await gfetch(base + '/values:batchUpdate', token, c, { method: 'POST', body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: names.map((t) => ({ range: `'${t}'!A1`, values: tabs[t] })) }) });
+  const fmt = [];
+  for (const t of names) {
+    const sheetId = have.get(t), cols = Math.max(...tabs[t].map((r) => r.length));
+    fmt.push(
+      { updateSheetProperties: { properties: { sheetId, gridProperties: { frozenRowCount: 1 } }, fields: 'gridProperties.frozenRowCount' } },
+      { repeatCell: { range: { sheetId, startRowIndex: 0, endRowIndex: 1 }, cell: { userEnteredFormat: { textFormat: { bold: true }, backgroundColor: { red: 0.96, green: 0.89, blue: 0.85 } } }, fields: 'userEnteredFormat(textFormat,backgroundColor)' } },
+      { autoResizeDimensions: { dimensions: { sheetId, dimension: 'COLUMNS', startIndex: 0, endIndex: cols } } },
+    );
+  }
+  await gfetch(base + ':batchUpdate', token, c, { method: 'POST', body: JSON.stringify({ requests: fmt }) });
+}
+
 /* ---------- login throttling ---------- */
 async function throttleCheck(email) {
   const raw = (await db.hgetall('loginfail'))[email];
@@ -306,7 +407,20 @@ const actions = {
       holidays,
       settings,
       persistent: !!REDIS_URL,
+      ...(isAdmin ? { sheet: (() => { const c = googleCreds(); return { configured: !!c, email: c ? c.email : '', url: c ? 'https://docs.google.com/spreadsheets/d/' + c.id : '', lastSync: settings.lastSync || '' }; })() } : {}),
     };
+  },
+
+  /* copy the current data into the Google Sheet (one way: app -> sheet) */
+  async 'sheet.sync'(_p, me) {
+    adminOnly(me);
+    const c = googleCreds();
+    if (!c) fail(400, 'Google Sheets is not set up yet. See Admin → Google Sheet for the steps.');
+    const { tabs, count } = await buildSheetTabs();
+    await pushToSheet(c, tabs);
+    const lastSync = new Date().toISOString();
+    await db.hset('settings', { lastSync: JSON.stringify(lastSync) });
+    return { ok: true, rows: count, lastSync, url: 'https://docs.google.com/spreadsheets/d/' + c.id };
   },
 
   /* Record or clear leave. Sundays and public holidays are skipped automatically. */

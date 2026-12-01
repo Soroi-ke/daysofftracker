@@ -35,6 +35,18 @@ A shared leave calendar for **Reservations** and **Sales & Marketing** (and any 
 
 Passwords are stored hashed (scrypt). 8 failed sign-ins lock that email for 15 minutes. Changing or resetting a password signs that person out everywhere.
 
+## Google Sheet sync (optional)
+
+Admins get a **Sync to Google Sheet** button (department page and Admin → Google Sheet) that copies the data into a Google Sheet for sharing, reporting and backup. It is **one-way** (app → sheet): the tabs **Leave log**, **Summary** and **Holidays** are rewritten on every sync, so don't keep other data in them.
+
+Setup (the same steps are shown in Admin → Google Sheet):
+1. Google Cloud console: create a project and enable the **Google Sheets API**.
+2. Create a **service account**, add a **JSON key** and download it.
+3. Create an empty Google Sheet and **share it with the service account's email as Editor**.
+4. In Vercel add `GOOGLE_SERVICE_ACCOUNT_JSON` (whole contents of the key file) and `GOOGLE_SHEET_ID` (the sheet's URL or its ID), then redeploy.
+
+The sheet holds names, departments, leave and holidays only. Never emails or passwords. Keep it shared with admins only.
+
 ## Kenya public holidays
 
 Seeded for 2026–2028: New Year's Day, Good Friday, Easter Monday, Labour Day, Madaraka Day, Mazingira Day (10 Oct), Mashujaa Day, Jamhuri Day, Christmas, Boxing Day, plus Idd-ul-Fitr and Idd-ul-Azha for 2026–2027. A holiday on a Sunday moves to the Monday ("observed"), e.g. 11 Oct, 13 Dec and 27 Dec 2027.
