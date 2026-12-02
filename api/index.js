@@ -98,7 +98,8 @@ async function pipeline(cmds) {
 async function supaFetch(path, opts = {}) {
   const r = await fetch(SUPA_URL + '/rest/v1/' + path, {
     ...opts,
-    headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    // legacy service_role keys are JWTs (eyJ...) and go in both headers; new sb_secret_ keys go in apikey only
+    headers: { apikey: SUPA_KEY, ...(SUPA_KEY.startsWith('eyJ') ? { Authorization: 'Bearer ' + SUPA_KEY } : {}), 'Content-Type': 'application/json', ...(opts.headers || {}) },
   });
   if (!r.ok) {
     const t = await r.text().catch(() => '');
