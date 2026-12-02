@@ -321,6 +321,7 @@ function renderLogin() {
     <div class="err" id="loginErr"></div>
     <button class="btn primary" style="width:100%;padding:10px">${setup ? 'Create account' : 'Sign in'}</button>
     ${setup ? '' : '<p class="note" style="margin:14px 0 0">Forgot your password? Ask an admin to reset it.</p>'}
+    ${/[?&]status\b/.test(location.search) ? `<p class="note" style="margin:14px 0 0;border-top:1px solid var(--line);padding-top:10px">Site check: database <b>${esc(CFG.backend)}</b> · accounts <b>${esc(CFG.accounts)}</b> · ADMIN_PASSWORD <b>${CFG.adminPasswordSet ? 'set' : 'NOT set'}</b> · owner <b>${esc(CFG.owner)}</b></p>` : ''}
   </form>`;
 }
 

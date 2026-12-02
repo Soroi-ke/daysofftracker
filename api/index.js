@@ -7,7 +7,7 @@ const crypto = require('crypto');
 /* ---------- configuration ---------- */
 const norm = (s) => String(s || '').trim().toLowerCase();
 const OWNER_EMAIL = norm(process.env.OWNER_EMAIL || 'michela@soroi.com'); // the only built-in admin
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';                  // optional: password for the owner account
+const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '').trim(); // trimmed: Vercel's value box can keep stray spaces/newlines                  // optional: password for the owner account
 
 const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
 const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
@@ -402,7 +402,7 @@ async function throttleFail(email) {
 const actions = {
   async config() {
     const users = await getUsers();
-    return { needsSetup: !users.length && !ADMIN_PASSWORD, owner: OWNER_EMAIL, persistent: PERSISTENT };
+    return { needsSetup: !users.length && !ADMIN_PASSWORD, owner: OWNER_EMAIL, persistent: PERSISTENT, backend: SUPA ? 'Supabase' : REDIS_URL ? 'Redis' : 'none (demo)', adminPasswordSet: !!ADMIN_PASSWORD, accounts: users.length };
   },
 
   // First-run only: the owner picks their password when ADMIN_PASSWORD has not been set in Vercel.
@@ -419,7 +419,7 @@ const actions = {
     await throttleCheck(email);
     const users = await getUsers();
     let user = users.find((u) => u.email === email);
-    const ownerEnvOk = email === OWNER_EMAIL && ADMIN_PASSWORD && sameSecret(password, ADMIN_PASSWORD);
+    const ownerEnvOk = email === OWNER_EMAIL && ADMIN_PASSWORD && (sameSecret(password, ADMIN_PASSWORD) || sameSecret(password.trim(), ADMIN_PASSWORD));
     if (!user && ownerEnvOk) user = await createOwner(password); // first login of the owner
     let ok = user && (checkPw(user, password) || (ownerEnvOk && user.email === OWNER_EMAIL));
     if (!ok) {
