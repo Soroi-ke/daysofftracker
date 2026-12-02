@@ -401,7 +401,13 @@ async function throttleFail(email) {
 /* ---------- actions ---------- */
 const actions = {
   async config() {
-    const users = await getUsers();
+    let users;
+    try {
+      users = await getUsers();
+    } catch (e) {
+      // report why the database can't be reached (no secrets in these messages)
+      return { needsSetup: false, owner: OWNER_EMAIL, persistent: PERSISTENT, backend: SUPA ? 'Supabase' : REDIS_URL ? 'Redis' : 'none (demo)', adminPasswordSet: !!ADMIN_PASSWORD, accounts: '?', dbError: String(e.message || e).slice(0, 300) };
+    }
     return { needsSetup: !users.length && !ADMIN_PASSWORD, owner: OWNER_EMAIL, persistent: PERSISTENT, backend: SUPA ? 'Supabase' : REDIS_URL ? 'Redis' : 'none (demo)', adminPasswordSet: !!ADMIN_PASSWORD, accounts: users.length };
   },
 
