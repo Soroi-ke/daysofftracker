@@ -11,7 +11,7 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';                  // opt
 
 const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
 const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
-const SUPA_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
+const SUPA_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '').replace(/\/+$/, '');
 const SUPA_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const SUPA = !!(SUPA_URL && SUPA_KEY);          // Supabase wins if configured, then Upstash Redis, else in-memory (demo)
 const PERSISTENT = SUPA || !!REDIS_URL;
