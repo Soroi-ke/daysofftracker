@@ -130,7 +130,7 @@ table.grid{border-collapse:separate;border-spacing:0;user-select:none;-webkit-us
 /* admin */
 .alist{display:grid;gap:8px}
 .arow{display:grid;grid-template-columns:1.2fr 1.4fr 1fr auto;gap:8px;align-items:center}
-.arow.t{grid-template-columns:auto 1.4fr 70px auto}
+.arow.t{grid-template-columns:auto 1.4fr 70px auto auto}
 .arow.d{grid-template-columns:1fr auto}
 .arow.a{grid-template-columns:1fr auto}
 .arow .btns{display:flex;gap:4px}
@@ -273,12 +273,15 @@ function weight(date) {
   if (w === 0 || S.holidays[date]) return 0;
   return w === 6 ? S.settings.satWeight : 1;
 }
+const isWork = (typeId) => !!(typeById(typeId) || {}).work;
+/** a leave entry's value in days; "work" types (time worked on weekends/holidays) count as extra days worked on any day */
+const entryWeight = (date, e) => (isWork(e.t) ? 1 : weight(date)) * (e.h ? 0.5 : 1);
 const satText = () => ({ 0: 'Saturdays are not counted as leave days', 0.5: 'Saturdays count as half a leave day', 1: 'Saturdays count as a full leave day' }[S.settings.satWeight]);
 const halfText = (e) => (e.h === 'am' ? ' · morning only' : e.h === 'pm' ? ' · afternoon only' : '');
 const leaveStyle = (t, h) => (h === 'am' ? `background-image:linear-gradient(90deg,${t.color} 50%,transparent 50%)` : h === 'pm' ? `background-image:linear-gradient(270deg,${t.color} 50%,transparent 50%)` : `background:${t.color}`);
 const segHtml = () => [['', 'Full day'], ['am', 'Half day · morning'], ['pm', 'Half day · afternoon']].map(([h, l]) => `<button class="brush${half === h ? ' on' : ''}" data-act="half" data-h="${h}">${l}</button>`).join('');
 function offOn(date, people) {
-  return people.map((p) => ({ p, e: leaveOf(p.id, date) })).filter((x) => x.e && typeById(x.e.t));
+  return people.map((p) => ({ p, e: leaveOf(p.id, date) })).filter((x) => x.e && typeById(x.e.t) && !typeById(x.e.t).work); // people working are not "off"
 }
 
 /* ---------- rendering ---------- */
@@ -372,7 +375,7 @@ function renderDept() {
     ${tab === 'cal' ? `
       <div class="months">${mchips}</div>
       ${canPaint ? `<div class="palette"><span class="lbl">Brush</span>${palette}</div><div class="palette"><span class="lbl">Length</span>${segHtml()}</div>` : ''}
-      <p class="hint">${hint} Sundays and public holidays can’t be marked. ${esc(satText())}.</p>
+      <p class="hint">${hint} Sundays and public holidays can only be marked with a work type (e.g. Worked weekend/holiday). ${esc(satText())}.</p>
       ${holLine}
       ${gridHtml(ppl, m)}
       <div class="key"><span><i class="k nwk"></i>Sunday / public holiday</span><span><i class="k satk"></i>Saturday</span></div>` : summaryHtml(ppl, ms)}`;
@@ -381,6 +384,7 @@ function renderDept() {
 function gridHtml(ppl, m) {
   if (!m) return '';
   const n = dim(m.y, m.m), today = todayStr();
+  const workBrush = brush === 'erase' || isWork(brush); // Sundays/holidays can only be marked with a work type
   let r1 = `<tr class="r1"><th class="name">${MN[m.m - 1]} ${m.y}</th>`, r2 = '<tr class="r2"><th class="name"></th>';
   for (let d = 1; d <= n; d++) {
     const date = ymd(m.y, m.m, d), w = dow(m.y, m.m, d), h = S.holidays[date];
@@ -395,8 +399,8 @@ function gridHtml(ppl, m) {
     for (let d = 1; d <= n; d++) {
       const date = ymd(m.y, m.m, d), w = dow(m.y, m.m, d), h = S.holidays[date], e = leaveOf(p.id, date), t = e && typeById(e.t);
       const nw = w === 0 || !!h;
-      const label = h ? `${h.n} (public holiday)` : t ? `${p.name} · ${t.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}${halfText(e)}${e.n ? ' — ' + e.n : ''}` : `${p.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}`;
-      rows += `<td class="cell${nw ? ' nw' : w === 6 ? ' sa' : ''}${h ? ' hol' : ''}${date === today ? ' today' : ''}${ed && !nw ? ' edit' : ''}${t ? ' has' : ''}${t && e.h ? ' half' : ''}" data-p="${esc(p.id)}" data-d="${date}" title="${esc(label)}"${t ? ` style="${leaveStyle(t, e.h)}"` : ''}>${t ? esc(t.code) : ''}</td>`;
+      const label = t ? `${p.name} · ${t.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}${h ? ' (' + h.n + ')' : ''}${halfText(e)}${e.n ? ' — ' + e.n : ''}` : h ? `${h.n} (public holiday)` : `${p.name} · ${WDL[w]} ${d} ${MN[m.m - 1]}`;
+      rows += `<td class="cell${nw ? ' nw' : w === 6 ? ' sa' : ''}${h ? ' hol' : ''}${date === today ? ' today' : ''}${ed && (!nw || workBrush) ? ' edit' : ''}${t ? ' has' : ''}${t && e.h ? ' half' : ''}" data-p="${esc(p.id)}" data-d="${date}" title="${esc(label)}"${t ? ` style="${leaveStyle(t, e.h)}"` : ''}>${t ? esc(t.code) : ''}</td>`;
     }
     rows += '</tr>';
   }
@@ -419,20 +423,21 @@ function summaryHtml(ppl, ms) {
     if (!counts[pid] || !typeById(e.t)) continue;
     if (sumPeriod !== 'all' && !date.startsWith(sumPeriod)) continue;
     if (date.slice(0, 7) < ms[0].key || date.slice(0, 7) > ms.at(-1).key) continue;
-    const w = weight(date) * (e.h ? 0.5 : 1);
+    const w = entryWeight(date, e);
     counts[pid][e.t] = (counts[pid][e.t] || 0) + w;
     tot[e.t] = (tot[e.t] || 0) + w;
   }
-  const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+  const sumKind = (o, work) => S.types.filter((t) => !!t.work === work).reduce((a, t) => a + (o[t.id] || 0), 0);
+  const hasWork = S.types.some((t) => t.work);
   const head = S.types.map((t) => `<th><span class="dot" style="background:${esc(t.color)}"></span>${esc(t.name)}</th>`).join('');
   const rows = ppl.map((p) => {
     const c = counts[p.id];
-    return `<tr><td>${esc(p.name)}</td>${S.types.map((t) => `<td>${c[t.id] ? fmtNum(c[t.id]) : '–'}</td>`).join('')}<td><b>${fmtNum(sum(c))}</b></td></tr>`;
+    return `<tr><td>${esc(p.name)}</td>${S.types.map((t) => `<td>${c[t.id] ? fmtNum(c[t.id]) : '–'}</td>`).join('')}<td><b>${fmtNum(sumKind(c, false))}</b></td>${hasWork ? `<td><b>${fmtNum(sumKind(c, true))}</b></td>` : ''}</tr>`;
   }).join('');
-  const foot = `<tr><td>Team total</td>${S.types.map((t) => `<td>${fmtNum(tot[t.id] || 0)}</td>`).join('')}<td>${fmtNum(sum(tot))}</td></tr>`;
+  const foot = `<tr><td>Team total</td>${S.types.map((t) => `<td>${fmtNum(tot[t.id] || 0)}</td>`).join('')}<td>${fmtNum(sumKind(tot, false))}</td>${hasWork ? `<td>${fmtNum(sumKind(tot, true))}</td>` : ''}</tr>`;
   return `<div class="tools"><label style="font-size:13px;font-weight:600;color:var(--muted)">Period <select data-chg="period">${opts}</select></label></div>
-    <div class="panel" style="overflow:auto"><table class="sumtable"><thead><tr><th>Name</th>${head}<th>Total days</th></tr></thead><tbody>${rows || `<tr><td colspan="${S.types.length + 2}" class="none">No people yet.</td></tr>`}</tbody><tfoot>${foot}</tfoot></table></div>
-    <p class="note" style="margin-top:10px">Sundays and Kenyan public holidays are never counted. ${esc(satText())}.</p>`;
+    <div class="panel" style="overflow:auto"><table class="sumtable"><thead><tr><th>Name</th>${head}<th>Leave days</th>${hasWork ? '<th>Extra days worked</th>' : ''}</tr></thead><tbody>${rows || `<tr><td colspan="${S.types.length + 3}" class="none">No people yet.</td></tr>`}</tbody><tfoot>${foot}</tfoot></table></div>
+    <p class="note" style="margin-top:10px">Sundays and Kenyan public holidays never count as leave. ${esc(satText())}. ${hasWork ? 'Days marked with a work type (worked on a weekend or holiday) are counted separately as extra days worked.' : ''}</p>`;
 }
 
 /* ----- admin ----- */
@@ -465,8 +470,8 @@ function renderAdmin() {
     body = `<div class="panel"><h3>Departments</h3><div class="alist" style="margin-top:12px">${S.depts.map((d) => `<div class="arow d" data-row data-id="${esc(d.id)}"><input value="${esc(d.name)}" data-chg="d-upd" aria-label="Department name"><button class="btn sm danger" data-act="d-del" data-id="${esc(d.id)}">Remove</button></div>`).join('')}</div>
       <div class="sec">Add a department</div><div class="arow d"><input id="nd-name" placeholder="e.g. Finance"><button class="btn primary" data-act="d-add">Add</button></div></div>`;
   } else if (adminTab === 'types') {
-    body = `<div class="panel"><h3>Leave types</h3><p class="note">Each type has a colour and a short code shown inside the calendar cell.</p><div class="alist" style="margin-top:12px">${S.types.map((t) => `<div class="arow t" data-row data-id="${esc(t.id)}"><input type="color" value="${esc(t.color)}" data-chg="t-upd" data-f="color" aria-label="Colour"><input value="${esc(t.name)}" data-chg="t-upd" data-f="name" aria-label="Name"><input value="${esc(t.code)}" maxlength="2" data-chg="t-upd" data-f="code" aria-label="Code"><button class="btn sm danger" data-act="t-del" data-id="${esc(t.id)}">Remove</button></div>`).join('')}</div>
-      <div class="sec">Add a leave type</div><div class="arow t"><input type="color" id="nt-color" value="#2A9D8F"><input id="nt-name" placeholder="e.g. Study leave"><input id="nt-code" maxlength="2" placeholder="SL"><button class="btn primary" data-act="t-add">Add</button></div></div>`;
+    body = `<div class="panel"><h3>Leave types</h3><p class="note">Each type has a colour and a short code shown inside the calendar cell. Tick <b>Work day</b> for time <i>worked</i> on a Sunday, Saturday or public holiday (like “Worked weekend/holiday”): it can be marked on any day and is counted as extra days worked instead of leave. People marked with a work type don’t show as “off”.</p><div class="alist" style="margin-top:12px">${S.types.map((t) => `<div class="arow t" data-row data-id="${esc(t.id)}"><input type="color" value="${esc(t.color)}" data-chg="t-upd" data-f="color" aria-label="Colour"><input value="${esc(t.name)}" data-chg="t-upd" data-f="name" aria-label="Name"><input value="${esc(t.code)}" maxlength="2" data-chg="t-upd" data-f="code" aria-label="Code"><label class="note" style="white-space:nowrap" title="Time worked on a Sunday, Saturday or public holiday: can be marked on any day and counts as an extra day worked, not as leave"><input type="checkbox" ${t.work ? 'checked' : ''} data-chg="t-upd" data-f="work" aria-label="Work day"> Work day</label><button class="btn sm danger" data-act="t-del" data-id="${esc(t.id)}">Remove</button></div>`).join('')}</div>
+      <div class="sec">Add a leave type</div><div class="arow t"><input type="color" id="nt-color" value="#2A9D8F"><input id="nt-name" placeholder="e.g. Study leave"><input id="nt-code" maxlength="2" placeholder="SL"><label class="note" style="white-space:nowrap"><input type="checkbox" id="nt-work"> Work day</label><button class="btn primary" data-act="t-add">Add</button></div></div>`;
   } else if (adminTab === 'holidays') {
     const byYear = {};
     for (const [date, h] of Object.entries(S.holidays).sort()) (byYear[date.slice(0, 4)] = byYear[date.slice(0, 4)] || []).push([date, h]);
@@ -554,7 +559,7 @@ function addLeaveModal() {
     <label class="f">Length<select id="lf-h"><option value="">Full day</option><option value="am">Half day · morning only</option><option value="pm">Half day · afternoon only</option></select></label>
     <div class="row2"><label class="f">From<input type="date" id="lf-from" min="${first}" max="${last}" value="${def}" required></label><label class="f">To<input type="date" id="lf-to" min="${first}" max="${last}" value="${def}" required></label></div>
     <label class="f">Note (optional)<input id="lf-n" maxlength="140" placeholder="e.g. ITB Berlin, family trip"></label>
-    <p class="note" style="margin-top:-4px">Sundays and public holidays are skipped automatically. ${esc(satText())}.</p>
+    <p class="note" style="margin-top:-4px">Sundays and public holidays are skipped automatically, except for work types such as “Worked weekend/holiday”. ${esc(satText())}.</p>
     <div class="err" id="lf-err"></div>
     <div class="actions"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save leave</button></div></form>`);
 }
@@ -619,12 +624,13 @@ document.addEventListener('submit', async (e) => {
     const from = val('lf-from'), to = val('lf-to');
     if (to < from) { $('#lf-err').textContent = 'The end date must not be before the start date.'; return; }
     const dates = [];
-    for (let d = new Date(from + 'T00:00:00'); ymdD(d) <= to; d.setDate(d.getDate() + 1)) if (markable(ymdD(d))) dates.push(ymdD(d));
+    const wk = isWork(val('lf-t')); // work types can be recorded on Sundays and holidays too
+    for (let d = new Date(from + 'T00:00:00'); ymdD(d) <= to; d.setDate(d.getDate() + 1)) if (wk || markable(ymdD(d))) dates.push(ymdD(d));
     if (!dates.length) { $('#lf-err').textContent = 'Those days are all Sundays or public holidays, so there is nothing to record.'; return; }
     if (dates.length > 400) { $('#lf-err').textContent = 'Please choose a shorter range.'; return; }
     const who = val('lf-p'), kind = val('lf-t'), note = val('lf-n'), h = val('lf-h');
     closeModal();
-    if (await setLeave(who, dates, kind, note, h)) toast(`Saved ${dates.length} day${dates.length > 1 ? 's' : ''} (Sundays and public holidays skipped)`);
+    if (await setLeave(who, dates, kind, note, h)) toast(`Saved ${dates.length} day${dates.length > 1 ? 's' : ''}${wk ? '' : ' (Sundays and public holidays skipped)'}`);
   }
 });
 
@@ -665,7 +671,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'u-del') { if (confirm('Remove this person and all of their recorded leave?')) admin('users.remove', { id: el.dataset.id }, 'Removed'); return; }
   if (a === 'd-add') return admin('depts.save', { name: val('nd-name') }, 'Department added');
   if (a === 'd-del') { if (confirm('Remove this department?')) admin('depts.remove', { id: el.dataset.id }, 'Removed'); return; }
-  if (a === 't-add') return admin('types.save', { name: val('nt-name'), code: val('nt-code'), color: val('nt-color') }, 'Leave type added');
+  if (a === 't-add') return admin('types.save', { name: val('nt-name'), code: val('nt-code'), color: val('nt-color'), work: $('#nt-work').checked }, 'Leave type added');
   if (a === 't-del') { if (confirm('Remove this leave type? Any days already marked with it will be cleared.')) admin('types.remove', { id: el.dataset.id }, 'Removed'); return; }
   if (a === 'h-add') return admin('holidays.save', { date: val('nh-date'), name: val('nh-name') }, 'Holiday added');
   if (a === 'h-del') { if (confirm('Remove this public holiday? Leave can then be recorded on that day again.')) admin('holidays.remove', { date: el.dataset.date }, 'Removed'); return; }
@@ -685,8 +691,8 @@ document.addEventListener('change', async (e) => {
   if (c === 'u-upd') return admin('users.update', { id: row.dataset.id, [el.dataset.f]: el.value }, 'Saved');
   if (c === 'd-upd') return admin('depts.save', { id: row.dataset.id, name: el.value }, 'Saved');
   if (c === 't-upd') {
-    const [color, name, code] = row.querySelectorAll('input');
-    return admin('types.save', { id: row.dataset.id, name: name.value, code: code.value, color: color.value }, 'Saved');
+    const [color, name, code, work] = row.querySelectorAll('input');
+    return admin('types.save', { id: row.dataset.id, name: name.value, code: code.value, color: color.value, work: work.checked }, 'Saved');
   }
   if (c === 'h-upd') {
     const [date, name] = row.querySelectorAll('input');
@@ -745,7 +751,7 @@ function exportCsv() {
     const mine = Object.entries(S.leave).filter(([k]) => k.startsWith(p.id + '|')).map(([k, e]) => [k.split('|')[1], e]).sort();
     for (const [date, e] of mine) {
       const t = typeById(e.t); if (!t) continue;
-      rows.push([p.name, d.name, date, WDL[dowOf(date)], t.name, e.h === 'am' ? 'Half day (morning)' : e.h === 'pm' ? 'Half day (afternoon)' : 'Full day', weight(date) * (e.h ? 0.5 : 1), e.n || '']);
+      rows.push([p.name, d.name, date, WDL[dowOf(date)], t.name, e.h === 'am' ? 'Half day (morning)' : e.h === 'pm' ? 'Half day (afternoon)' : 'Full day', entryWeight(date, e), e.n || '']);
     }
   }
   const blob = new Blob(['﻿' + rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' });

@@ -29,6 +29,8 @@ const DEFAULT_TYPES = [
   { id: 'off', name: 'Off days', code: 'O', color: '#4A86C5', order: 3 },
   { id: 'tradeshow', name: 'Trade show', code: 'T', color: '#E0A030', order: 4 },
   { id: 'event', name: 'Work event', code: 'E', color: '#8E5BB5', order: 5 },
+  // a "work" type is time WORKED (e.g. on a Sunday or public holiday): markable on any day, counted as extra days worked, not as leave
+  { id: 'worked', name: 'Worked weekend/holiday', code: 'W', color: '#2A9D8F', order: 6, work: true },
 ];
 // satWeight: how much a leave day on a Saturday counts (Sundays and public holidays never count).
 const DEFAULT_SETTINGS = { start: '2026-12', end: '2027-12', clash: 3, satWeight: 0 };
@@ -189,6 +191,11 @@ async function ensureSeed() {
     await db.hset('types', Object.fromEntries(DEFAULT_TYPES.map((t) => [t.id, JSON.stringify(t)])));
     await db.hset('settings', Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => [k, JSON.stringify(v)])));
   }
+  if (await db.setnx('worktype-seeded', '1')) {
+    // existing installs: add the default "Worked weekend/holiday" type once (unless it's already there)
+    const t = DEFAULT_TYPES.find((x) => x.id === 'worked');
+    if (!(await db.hgetall('types')).worked) await db.hset('types', { worked: JSON.stringify(t) });
+  }
   if (await db.setnx('holidays-seeded', '1')) {
     const all = {};
     for (const y of [2026, 2027, 2028]) for (const [d, h] of Object.entries(kenyaHolidays(y))) all[d] = JSON.stringify(h);
@@ -334,7 +341,7 @@ async function buildSheetTabs() {
   const deptName = (id) => (D.find((d) => d.id === id) || {}).name || '';
   const typeOf = Object.fromEntries(T.map((t) => [t.id, t]));
   const userOf = Object.fromEntries(users.map((u) => [u.id, u]));
-  const wt = (date, e) => (weekday(date) === 0 || holidays[date] ? 0 : weekday(date) === 6 ? settings.satWeight : 1) * (e.h ? 0.5 : 1);
+  const wt = (date, e, t) => (t.work ? 1 : weekday(date) === 0 || holidays[date] ? 0 : weekday(date) === 6 ? settings.satWeight : 1) * (e.h ? 0.5 : 1);
   const entries = [];
   for (const [k, v] of Object.entries(leave)) {
     const [uid, date] = k.split('|'), e = JSON.parse(v), u = userOf[uid], t = typeOf[e.t];
@@ -343,19 +350,19 @@ async function buildSheetTabs() {
   const dOrder = (u) => { const i = D.findIndex((d) => d.id === u.dept); return i < 0 ? 999 : i; };
   entries.sort((a, b) => a.date.localeCompare(b.date) || dOrder(a.u) - dOrder(b.u) || (a.u.order || 0) - (b.u.order || 0));
   const lengthOf = (e) => (e.h === 'am' ? 'Half day (morning)' : e.h === 'pm' ? 'Half day (afternoon)' : 'Full day');
-  const log = [['Date', 'Day', 'Person', 'Department', 'Leave type', 'Length', 'Counts as (days)', 'Note', 'Recorded by']]
-    .concat(entries.map(({ date, u, e, t }) => [date, DAY_NAMES[weekday(date)], u.name, deptName(u.dept), t.name, lengthOf(e), wt(date, e), e.n || '', e.by || '']));
+  const log = [['Date', 'Day', 'Person', 'Department', 'Leave type', 'Kind', 'Length', 'Counts as (days)', 'Note', 'Recorded by']]
+    .concat(entries.map(({ date, u, e, t }) => [date, DAY_NAMES[weekday(date)], u.name, deptName(u.dept), t.name, t.work ? 'Worked (extra day)' : 'Leave', lengthOf(e), wt(date, e, t), e.n || '', e.by || '']));
   // summary over the calendar range
   const inRange = (date) => date.slice(0, 7) >= settings.start && date.slice(0, 7) <= settings.end;
   const people = users.filter((u) => u.dept).sort((a, b) => dOrder(a) - dOrder(b) || (a.order || 0) - (b.order || 0));
   const totals = {};
   for (const u of people) totals[u.id] = {};
-  for (const { date, u, e, t } of entries) if (totals[u.id] && inRange(date)) totals[u.id][t.id] = (totals[u.id][t.id] || 0) + wt(date, e);
-  const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
-  const summary = [['Person', 'Department', ...T.map((t) => t.name), 'Total days']]
-    .concat(people.map((u) => [u.name, deptName(u.dept), ...T.map((t) => totals[u.id][t.id] || 0), sum(totals[u.id])]));
-  const grand = T.map((t) => people.reduce((a, u) => a + (totals[u.id][t.id] || 0), 0));
-  summary.push(['All teams', '', ...grand, sum(grand)], [], [`Calendar range ${settings.start} to ${settings.end}. Sundays and public holidays never count; Saturdays count as ${settings.satWeight} day.`], ['Last synced (UTC)', new Date().toISOString().slice(0, 16).replace('T', ' ')]);
+  for (const { date, u, e, t } of entries) if (totals[u.id] && inRange(date)) totals[u.id][t.id] = (totals[u.id][t.id] || 0) + wt(date, e, t);
+  const sumKind = (o, work) => T.filter((t) => !!t.work === work).reduce((a, t) => a + (o[t.id] || 0), 0);
+  const summary = [['Person', 'Department', ...T.map((t) => t.name), 'Leave days', 'Extra days worked']]
+    .concat(people.map((u) => [u.name, deptName(u.dept), ...T.map((t) => totals[u.id][t.id] || 0), sumKind(totals[u.id], false), sumKind(totals[u.id], true)]));
+  const grandBy = Object.fromEntries(T.map((t) => [t.id, people.reduce((a, u) => a + (totals[u.id][t.id] || 0), 0)]));
+  summary.push(['All teams', '', ...T.map((t) => grandBy[t.id]), sumKind(grandBy, false), sumKind(grandBy, true)], [], [`Calendar range ${settings.start} to ${settings.end}. Sundays and public holidays never count as leave; Saturdays count as ${settings.satWeight} day. Work types (worked on weekends/holidays) are counted as extra days worked.`], ['Last synced (UTC)', new Date().toISOString().slice(0, 16).replace('T', ' ')]);
   const hol = [['Date', 'Day', 'Public holiday', 'Status']].concat(Object.entries(holidays).sort().map(([d, h]) => [d, DAY_NAMES[weekday(d)], h.n, h.p ? 'To be confirmed' : 'Confirmed']));
   return { tabs: { 'Leave log': log, Summary: summary, Holidays: hol }, count: entries.length };
 }
@@ -491,7 +498,7 @@ const actions = {
       const types = await db.hgetall('types');
       if (!types[type]) fail(400, 'Unknown leave type.');
       const holidays = await getHolidays();
-      const ok = dates.filter((d) => markable(d, holidays));
+      const ok = JSON.parse(types[type]).work ? dates : dates.filter((d) => markable(d, holidays)); // work types may be marked on any day
       skipped = dates.length - ok.length;
       saved = ok.length;
       if (!ok.length) fail(400, 'Those days are Sundays or public holidays, so nothing was recorded.');
@@ -600,7 +607,7 @@ const actions = {
     return { ok: true };
   },
 
-  async 'types.save'({ id, name, code, color }, me) {
+  async 'types.save'({ id, name, code, color, work }, me) {
     adminOnly(me);
     name = clean(name, 30);
     code = clean(code, 2).toUpperCase() || name.slice(0, 1).toUpperCase();
@@ -608,11 +615,11 @@ const actions = {
     if (!isColor(color)) fail(400, 'Pick a colour.');
     const all = await db.hgetall('types');
     if (id && all[id]) {
-      await db.hset('types', { [id]: JSON.stringify({ ...JSON.parse(all[id]), name, code, color }) });
+      await db.hset('types', { [id]: JSON.stringify({ ...JSON.parse(all[id]), name, code, color, ...(work !== undefined ? { work: !!work } : {}) }) });
     } else {
       const nid = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + uid().slice(0, 3);
       const order = parse(all).reduce((m, t) => Math.max(m, t.order || 0), 0) + 1;
-      await db.hset('types', { [nid]: JSON.stringify({ id: nid, name, code, color, order }) });
+      await db.hset('types', { [nid]: JSON.stringify({ id: nid, name, code, color, order, ...(work ? { work: true } : {}) }) });
     }
     return { ok: true };
   },
@@ -634,8 +641,10 @@ const actions = {
     if (was && was !== date) await db.hdel('holidays', [was]);
     await db.hset('holidays', { [date]: JSON.stringify({ n: name }) });
     // leave already recorded on a day that is now a holiday no longer counts, so clear it
-    const leave = await db.hgetall('leave');
-    await db.hdel('leave', Object.keys(leave).filter((k) => k.endsWith('|' + date)));
+    // (time worked on that day, i.e. "work" types, is kept)
+    const [leave, types] = await Promise.all([db.hgetall('leave'), db.hgetall('types')]);
+    const isWorkType = (id) => !!(types[id] && JSON.parse(types[id]).work);
+    await db.hdel('leave', Object.entries(leave).filter(([k, v]) => k.endsWith('|' + date) && !isWorkType(JSON.parse(v).t)).map(([k]) => k));
     return { ok: true };
   },
   async 'holidays.remove'({ date }, me) {

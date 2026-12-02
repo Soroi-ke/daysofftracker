@@ -5,6 +5,7 @@ A shared leave calendar for **Reservations** and **Sales & Marketing** (and any 
 - Everyone signs in with **email + password** and picks a department.
 - Pick a leave type, then click/drag over days, or use **+ Add leave** for a date range.
 - Leave types are colour-coded and carry a letter (S, A, O, T, E).
+- **Working on weekends or public holidays:** use the **Worked weekend/holiday** type (letter W). It's the one type that can be marked on Sundays, Saturdays and public holidays, and it's counted separately as **extra days worked** (never as leave), so you can see who worked and give time off in lieu. People marked with it don't show as "off". In Admin → Leave types, tick **Work day** on any type (or create your own, e.g. Overtime) to give it the same behaviour.
 - **Sundays and Kenyan public holidays never count** and can't be marked. Saturdays are shown but, by default, not counted (Admin → Settings: 0 / half / full day).
 - **Half days:** choose *Half day · morning* or *afternoon* under **Length** (or in Add leave). A half day shows as a half-filled cell and counts as 0.5. One entry per day, so a morning and an afternoon of different types on the same day isn't supported.
 - Summary tab counts leave days per person; Export CSV per department.
