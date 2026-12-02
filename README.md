@@ -23,7 +23,7 @@ A shared leave calendar for **Reservations** and **Sales & Marketing** (and any 
 
 1. Import this repo in Vercel (Framework: *Other*, leave build settings empty).
 2. **Connect a database.** Pick one:
-   - **Supabase (recommended, free plan has no command limit).** Create a project at supabase.com. Open **SQL Editor → New query**, paste the contents of `supabase/schema.sql` and press **Run**. Then in Vercel add `SUPABASE_URL` (Project Settings → API → Project URL) and `SUPABASE_SERVICE_KEY` (the **service_role** key from the same page; keep it secret, never put it in the front end). Free Supabase projects pause after 7 days with no activity; press *Resume project* in the Supabase dashboard if that ever happens.
+   - **Supabase (recommended, free plan has no command limit).** Create a project at supabase.com. Open **SQL Editor → New query**, paste the contents of `supabase/schema.sql` (it includes two `grant` lines the server key needs) and press **Run**. Then in Vercel add `SUPABASE_URL` (Project Settings → API → Project URL) and `SUPABASE_SERVICE_KEY` (the **service_role** key from the same page; keep it secret, never put it in the front end). Free Supabase projects pause after 7 days with no activity; press *Resume project* in the Supabase dashboard if that ever happens.
    - **Upstash Redis.** Vercel → *Storage* → *Marketplace* → Upstash Redis → create and connect (adds `KV_REST_API_URL` / `KV_REST_API_TOKEN`). The free plan allows 500,000 commands a month.
    - If both are configured, Supabase is used.
 3. Environment variables (Settings → Environment Variables), then redeploy:
