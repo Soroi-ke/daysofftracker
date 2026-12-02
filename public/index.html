@@ -301,7 +301,9 @@ function render() {
   if (view === 'depts') body = renderDepts();
   else if (view === 'dept') body = renderDept();
   else if (view === 'admin') body = renderAdmin();
-  const warn = !S.persistent ? '<div class="warn"><b>Demo mode:</b> no database is connected, so data will reset. Connect Supabase or Upstash Redis in Vercel (see README).</div>' : '';
+  const ds = S.dbStatus;
+  const why = ds ? ` This site can see: <code>SUPABASE_URL</code> ${ds.supabaseUrl ? '✓ found' : '✗ missing'}, <code>SUPABASE_SERVICE_KEY</code> ${ds.supabaseKey ? '✓ found' : '✗ missing'}. Add what’s missing in Vercel → Settings → Environment Variables (tick <b>Production</b>), then redeploy.` : '';
+  const warn = !S.persistent ? `<div class="warn"><b>Demo mode:</b> no database is connected, so data will reset.${why}</div>` : '';
   app.innerHTML = header() + `<main><div class="wrap">${warn}${body}</div></main>`;
   if (S.me.mustChange && !$('#modal')) passwordModal(true);
 }

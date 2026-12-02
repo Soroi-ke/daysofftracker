@@ -456,6 +456,7 @@ const actions = {
       holidays,
       settings,
       persistent: PERSISTENT,
+      ...(isAdmin && !PERSISTENT ? { dbStatus: { supabaseUrl: !!SUPA_URL, supabaseKey: !!SUPA_KEY, redis: !!REDIS_URL } } : {}),
       ...(isAdmin ? { sheet: (() => { const c = googleCreds(); return { configured: !!c, email: c ? c.email : '', url: c ? 'https://docs.google.com/spreadsheets/d/' + c.id : '', lastSync: settings.lastSync || '' }; })() } : {}),
     };
   },
