@@ -11,7 +11,11 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';                  // opt
 
 const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
 const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
-const SECRET = process.env.SESSION_SECRET || REDIS_TOKEN || 'local-dev-secret';
+const SUPA_URL = String(process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
+const SUPA_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const SUPA = !!(SUPA_URL && SUPA_KEY);          // Supabase wins if configured, then Upstash Redis, else in-memory (demo)
+const PERSISTENT = SUPA || !!REDIS_URL;
+const SECRET = process.env.SESSION_SECRET || SUPA_KEY || REDIS_TOKEN || 'local-dev-secret';
 const P = 'soroi:';
 
 const ROLES = ['admin', 'user', 'viewer'];
@@ -89,8 +93,49 @@ async function pipeline(cmds) {
     return o.result;
   });
 }
+
+/* Supabase (Postgres) via its REST API: one table kv(hash, field, value) - see supabase/schema.sql */
+async function supaFetch(path, opts = {}) {
+  const r = await fetch(SUPA_URL + '/rest/v1/' + path, {
+    ...opts,
+    headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) },
+  });
+  if (!r.ok) {
+    const t = await r.text().catch(() => '');
+    throw new Error('Database error ' + r.status + ' ' + t.slice(0, 200));
+  }
+  return r.status === 204 ? null : r.json().catch(() => null);
+}
+const supa = {
+  async hgetall(key) {
+    const o = {};
+    for (let off = 0; ; off += 1000) {
+      const rows = await supaFetch(`kv?hash=eq.${encodeURIComponent(key)}&select=field,value&order=field&limit=1000&offset=${off}`);
+      for (const r of rows || []) o[r.field] = r.value;
+      if (!rows || rows.length < 1000) break;
+    }
+    return o;
+  },
+  async hset(key, obj) {
+    const rows = Object.entries(obj).map(([field, value]) => ({ hash: key, field, value: String(value) }));
+    for (let i = 0; i < rows.length; i += 500)
+      await supaFetch('kv?on_conflict=hash,field', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 500)) });
+  },
+  async hdel(key, fields) {
+    for (let i = 0; i < fields.length; i += 60) {
+      const list = '(' + fields.slice(i, i + 60).map((f) => '"' + f.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"').join(',') + ')';
+      await supaFetch(`kv?hash=eq.${encodeURIComponent(key)}&field=in.${encodeURIComponent(list)}`, { method: 'DELETE' });
+    }
+  },
+  async setnx(key, val) {
+    const rows = await supaFetch('kv?on_conflict=hash,field', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' }, body: JSON.stringify([{ hash: 'flag', field: key, value: String(val) }]) });
+    return Array.isArray(rows) && rows.length > 0;
+  },
+};
+
 const db = {
   async hgetall(key) {
+    if (SUPA) return supa.hgetall(key);
     if (!REDIS_URL) return { ...(mem[key] || {}) };
     const [flat] = await pipeline([['HGETALL', P + key]]);
     const o = {};
@@ -98,6 +143,7 @@ const db = {
     return o;
   },
   async hset(key, obj) {
+    if (SUPA) return supa.hset(key, obj);
     const entries = Object.entries(obj);
     if (!entries.length) return;
     if (!REDIS_URL) {
@@ -113,6 +159,7 @@ const db = {
   },
   async hdel(key, fields) {
     if (!fields.length) return;
+    if (SUPA) return supa.hdel(key, fields);
     if (!REDIS_URL) {
       for (const f of fields) delete (mem[key] || {})[f];
       return;
@@ -120,6 +167,7 @@ const db = {
     for (let i = 0; i < fields.length; i += 500) await pipeline([['HDEL', P + key, ...fields.slice(i, i + 500)]]);
   },
   async setnx(key, val) {
+    if (SUPA) return supa.setnx(key, val);
     if (!REDIS_URL) {
       if (mem['flag:' + key]) return false;
       mem['flag:' + key] = val;
@@ -353,7 +401,7 @@ async function throttleFail(email) {
 const actions = {
   async config() {
     const users = await getUsers();
-    return { needsSetup: !users.length && !ADMIN_PASSWORD, owner: OWNER_EMAIL, persistent: !!REDIS_URL };
+    return { needsSetup: !users.length && !ADMIN_PASSWORD, owner: OWNER_EMAIL, persistent: PERSISTENT };
   },
 
   // First-run only: the owner picks their password when ADMIN_PASSWORD has not been set in Vercel.
@@ -406,7 +454,7 @@ const actions = {
       leave: leaveOut,
       holidays,
       settings,
-      persistent: !!REDIS_URL,
+      persistent: PERSISTENT,
       ...(isAdmin ? { sheet: (() => { const c = googleCreds(); return { configured: !!c, email: c ? c.email : '', url: c ? 'https://docs.google.com/spreadsheets/d/' + c.id : '', lastSync: settings.lastSync || '' }; })() } : {}),
     };
   },
